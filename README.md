@@ -9,7 +9,8 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178c6.svg)](https://typescriptlang.org)
 [![Vite](https://img.shields.io/badge/Vite-5.4-646cff.svg)](https://vitejs.dev)
 [![Tailwind CSS](https://img.shields.io/badge/TailwindCSS-3.4-38bdf8.svg)](https://tailwindcss.com)
-[![Tests](https://img.shields.io/badge/Tests-120%20Passed-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-134%20Passed-brightgreen.svg)]()
+[![OpenCV](https://img.shields.io/badge/OpenCV-5.0+-red.svg)](https://opencv.org)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
 
 ---
@@ -39,7 +40,8 @@ TacticalGhost/
 │   │   │   ├── routes_opponent.py     # Multi-Match Opponent Analysis Engine
 │   │   │   ├── routes_scouting.py     # Player Scouting & 9 Tactical Archetypes
 │   │   │   ├── routes_coach.py        # Coach Decision Support System (12 Endpoints)
-│   │   │   └── routes_reporting.py    # Automated Professional Reporting Engine (10 Endpoints)
+│   │   │   ├── routes_reporting.py    # Automated Professional Reporting Engine (10 Endpoints)
+│   │   │   └── routes_video.py        # Phase 21 Video-to-Tracking Intelligence Engine (12 Endpoints)
 │   │   ├── core/
 │   │   │   ├── pitch.py               # 105m x 68m FIFA pitch geometry & kinematics
 │   │   │   ├── pitch_control.py       # Spearman (2018) pitch control model
@@ -53,17 +55,21 @@ TacticalGhost/
 │   │   │   ├── pattern/               # Pattern detection, overload & transition analysis
 │   │   │   ├── multi_match/           # Cross-match DNA, evolution & squad profiles
 │   │   │   ├── scouting/              # Scouting metrics, radar plots & role taxonomy
-│   │   │   └── coach/                 # Formation planner, scenario lab & adjustments
-│   │   └── reporting/                 # Automated Reporting Engine (HTML, PDF, JSON)
+│   │   │   ├── coach/                 # Formation planner, scenario lab & adjustments
+│   │   │   ├── reporting/             # Automated Reporting Engine (HTML, PDF, JSON)
+│   │   │   └── video_intelligence/    # Phase 21 Video-to-Tracking & Calibration Subsystem
 │   ├── data/
 │   │   ├── metrica_sample/            # Official Metrica Sports Game 1 & Game 2 datasets
+│   │   ├── videos/                    # Uploaded match recordings (MP4, MOV, WebM)
+│   │   ├── video_jobs/                # Video tracking JSONs, calibration & insights
 │   │   └── reports/                   # Persistent storage for generated dossiers
-│   ├── tests/                         # 120 pytest unit and integration tests
+│   ├── tests/                         # 134 pytest unit and integration tests (14 dedicated Phase 21 tests)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
 │   │   ├── components/
 │   │   │   ├── dashboard/             # Main Executive Portfolio Dashboard
+│   │   │   ├── video/                 # Phase 21 Video Intelligence Centre
 │   │   │   ├── pitch/TacticalPitch.tsx # 2D Interactive Pitch (105m x 68m Canvas)
 │   │   │   ├── controls/              # Playback, timeline scrubbing & layer toggles
 │   │   │   ├── comparison/            # Dual-Pitch Multi-Sequence Comparison
@@ -79,7 +85,10 @@ TacticalGhost/
 │   └── vite.config.ts
 └── docs/
     ├── METHODOLOGY.md                 # Mathematical formulations & scientific derivations
-    └── PHASE20_REPORTING_METHODOLOGY.md # Editorial standards & epistemic grading rules
+    ├── PHASE20_REPORTING_METHODOLOGY.md # Editorial standards & epistemic grading rules
+    ├── PHASE21_IMPLEMENTATION_PLAN.md # Video intelligence architecture & data contracts
+    ├── PHASE21_VIDEO_INTELLIGENCE.md  # Video-to-tracking workflow, calibration & API
+    └── PHASE21_VIDEO_VALIDATION_METHODOLOGY.md # Empirical validation benchmarks & metrics
 ```
 
 | Component | Technology | Role |
@@ -90,7 +99,7 @@ TacticalGhost/
 | **Frontend Framework** | React 18, TypeScript 5.6, Vite 5.4 | Real-time 25 Hz coordinate rendering, state management, SPA |
 | **Styling & UI System** | Tailwind CSS 3.4, Lucide Icons | Warm Cream (`#F5F0E6`) & Orange Accent (`#F28C28`) design system |
 | **Reporting System** | Jinja2, WeasyPrint, pure SVG | Deterministic HTML/PDF/JSON tactical dossier compilation |
-| **Quality Assurance** | Pytest, TypeScript Strict Mode | 120 backend tests, 0 TypeScript compile errors |
+| **Quality Assurance** | Pytest, TypeScript Strict Mode | 134 backend tests, 0 TypeScript compile errors |
 
 ---
 
@@ -347,6 +356,13 @@ Open your browser at `http://127.0.0.1:3000` to launch the platform.
 | `/api/coach/strategy-matrix` | GET | Opponent exploitation strategy and countermeasures |
 | `/api/reporting/generate` | POST | Generate HTML, PDF, and JSON tactical dossiers |
 | `/api/reporting/catalog` | GET | Browse generated report archives with metadata |
+| `/api/video-intelligence/upload` | POST | Upload match video (MP4/MOV/WebM) with format validation |
+| `/api/video-intelligence/jobs` | GET | List registered video intelligence processing jobs |
+| `/api/video-intelligence/jobs/{id}/process` | POST | Execute computer vision tracking & pitch calibration |
+| `/api/video-intelligence/jobs/{id}/tracks` | GET | Stream video-derived tracking frames (105m x 68m) |
+| `/api/video-intelligence/jobs/{id}/shots` | GET | Inspect broadcast shot cuts and pitch coverage metrics |
+| `/api/video-intelligence/jobs/{id}/analytics` | GET | Retrieve video-linked tactical insights with timestamps |
+| `/api/video-intelligence/jobs/{id}/export` | GET | Export validated tracking dataset as downloadable JSON |
 
 ---
 

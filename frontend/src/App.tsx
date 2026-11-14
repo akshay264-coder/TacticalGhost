@@ -38,6 +38,7 @@ import { OpponentIntelligenceCentre } from './components/opponent/OpponentIntell
 import { PlayerScoutingCentre } from './components/scouting/PlayerScoutingCentre';
 import { CoachDecisionCentre } from './components/coach/CoachDecisionCentre';
 import { ReportingCentre } from './components/reporting/ReportingCentre';
+import { VideoIntelligenceCentre } from './components/video/VideoIntelligenceCentre';
 
 import {
   Shield,
@@ -54,7 +55,8 @@ import {
   BrainCircuit,
   FileText,
   LayoutDashboard,
-  Activity
+  Activity,
+  Film
 } from 'lucide-react';
 import { MainDashboard } from './components/dashboard/MainDashboard';
 
@@ -83,8 +85,9 @@ const defaultLayerConfig: VisualizationLayersConfig = {
 };
 
 export default function App() {
-  // Navigation mode: 'dashboard' vs 'single' pitch vs 'comparison' vs 'patterns' vs 'opponent' vs 'scouting' vs 'coach' vs 'reports'
-  const [appMode, setAppMode] = useState<'dashboard' | 'single' | 'comparison' | 'patterns' | 'opponent' | 'scouting' | 'coach' | 'reports'>(() => {
+  // Navigation mode: 'dashboard' vs 'video' vs 'single' pitch vs 'comparison' vs 'patterns' vs 'opponent' vs 'scouting' vs 'coach' vs 'reports'
+  const [appMode, setAppMode] = useState<'dashboard' | 'video' | 'single' | 'comparison' | 'patterns' | 'opponent' | 'scouting' | 'coach' | 'reports'>(() => {
+    if (window.location.search.includes('mode=video') || window.location.search.includes('mode=video-analysis')) return 'video';
     if (window.location.search.includes('mode=reports') || window.location.search.includes('mode=reporting')) return 'reports';
     if (window.location.search.includes('mode=coach')) return 'coach';
     if (window.location.search.includes('mode=scouting')) return 'scouting';
@@ -405,6 +408,17 @@ export default function App() {
               <span>Overview</span>
             </button>
             <button
+              onClick={() => setAppMode('video')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
+                appMode === 'video'
+                  ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
+                  : 'text-[#525252] hover:text-[#171717]'
+              }`}
+            >
+              <Film className={`w-3.5 h-3.5 ${appMode === 'video' ? 'text-[#F28C28]' : ''}`} />
+              <span>Video Analysis</span>
+            </button>
+            <button
               onClick={() => setAppMode('single')}
               className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
                 appMode === 'single'
@@ -539,6 +553,14 @@ export default function App() {
       <main className="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto relative">
         {appMode === 'dashboard' ? (
           <MainDashboard onNavigate={setAppMode} sequencesCount={sequences.length} />
+        ) : appMode === 'video' ? (
+          <VideoIntelligenceCentre
+            onJumpToPitch={(videoFrames) => {
+              setTrackingFrames(videoFrames);
+              setCurrentFrameIndex(0);
+              setAppMode('single');
+            }}
+          />
         ) : appMode === 'reports' ? (
           <ReportingCentre />
         ) : appMode === 'coach' ? (

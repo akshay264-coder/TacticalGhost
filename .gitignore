@@ -228,4 +228,11 @@ __marimo__/
 backend/data/reports/*
 !backend/data/reports/.gitkeep
 
+# Video intelligence uploads & jobs
+backend/data/videos/*
+!backend/data/videos/.gitkeep
+backend/data/video_jobs/*
+!backend/data/video_jobs/.gitkeep
+
+
 

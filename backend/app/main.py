@@ -13,6 +13,7 @@ from app.api.routes_opponent import router as opponent_router
 from app.api.routes_scouting import router as scouting_router
 from app.api.routes_coach import router as coach_router
 from app.api.routes_reporting import router as reporting_router
+from app.api.routes_video import router as video_router
 
 app = FastAPI(
     title="TacticalGhost API",
@@ -41,6 +42,7 @@ app.include_router(opponent_router)
 app.include_router(scouting_router, prefix="/api")
 app.include_router(coach_router, prefix="/api")
 app.include_router(reporting_router, prefix="/api")
+app.include_router(video_router, prefix="/api")
 
 
 @app.get("/api/health")
@@ -59,7 +61,8 @@ def health_check():
             "Multi-Match Opponent Intelligence",
             "Player Scouting & Recruitment Intelligence",
             "Coach Decision Support System",
-            "Automated Professional Tactical Reporting System"
+            "Automated Professional Tactical Reporting System",
+            "Video-to-Tracking Intelligence Engine"
         ]
     }
 
