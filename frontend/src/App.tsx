@@ -44,6 +44,7 @@ import { CoachDecisionCentre } from './components/coach/CoachDecisionCentre';
 import { ReportingCentre } from './components/reporting/ReportingCentre';
 import { VideoIntelligenceCentre } from './components/video/VideoIntelligenceCentre';
 import { VideoMistakeLab } from './components/video/VideoMistakeLab';
+import { CrossGoalAnalytics } from './components/analytics/CrossGoalAnalytics';
 
 import {
   Shield,
@@ -63,7 +64,8 @@ import {
   LayoutDashboard,
   Activity,
   Film,
-  Video
+  Video,
+  BarChart3
 } from 'lucide-react';
 import { MainDashboard } from './components/dashboard/MainDashboard';
 
@@ -92,8 +94,9 @@ const defaultLayerConfig: VisualizationLayersConfig = {
 };
 
 export default function App() {
-  // Navigation mode: 'dashboard' vs 'video' vs 'video-lab' vs 'single' pitch vs 'comparison' vs 'patterns' vs 'opponent' vs 'scouting' vs 'coach' vs 'reports'
-  const [appMode, setAppMode] = useState<'dashboard' | 'video' | 'video-lab' | 'single' | 'comparison' | 'patterns' | 'opponent' | 'scouting' | 'coach' | 'reports'>(() => {
+  // Navigation mode: 'dashboard' vs 'video' vs 'video-lab' vs 'cross-goal' vs 'single' pitch vs 'comparison' vs 'patterns' vs 'opponent' vs 'scouting' vs 'coach' vs 'reports'
+  const [appMode, setAppMode] = useState<'dashboard' | 'video' | 'video-lab' | 'cross-goal' | 'single' | 'comparison' | 'patterns' | 'opponent' | 'scouting' | 'coach' | 'reports'>(() => {
+    if (window.location.search.includes('mode=cross-goal') || window.location.search.includes('mode=analytics')) return 'cross-goal';
     if (window.location.search.includes('mode=video-lab') || window.location.search.includes('mode=lab')) return 'video-lab';
     if (window.location.search.includes('mode=video') || window.location.search.includes('mode=video-analysis')) return 'video';
     if (window.location.search.includes('mode=reports') || window.location.search.includes('mode=reporting')) return 'reports';
@@ -475,6 +478,17 @@ export default function App() {
               <span>Video Lab</span>
             </button>
             <button
+              onClick={() => setAppMode('cross-goal')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
+                appMode === 'cross-goal'
+                  ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
+                  : 'text-[#525252] hover:text-[#171717]'
+              }`}
+            >
+              <BarChart3 className={`w-3.5 h-3.5 ${appMode === 'cross-goal' ? 'text-[#F28C28]' : ''}`} />
+              <span>Cross-Goal</span>
+            </button>
+            <button
               onClick={() => setAppMode('single')}
               className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
                 appMode === 'single'
@@ -614,6 +628,27 @@ export default function App() {
             onJumpToPitch={(videoFrames) => {
               setTrackingFrames(videoFrames);
               setCurrentFrameIndex(0);
+              setAppMode('single');
+            }}
+          />
+        ) : appMode === 'cross-goal' ? (
+          <CrossGoalAnalytics
+            onOpenSequence={async (sequenceId, sourceType) => {
+              if (sourceType === 'video') {
+                setAppMode('video-lab');
+                return;
+              }
+              try {
+                const updatedSeqs = await fetchSequences();
+                setSequences(updatedSeqs);
+                const found = updatedSeqs.find((s) => s.sequence_id === sequenceId);
+                if (found) {
+                  setCurrentSequence(found);
+                  setActiveTab('goal_mistakes');
+                }
+              } catch (err) {
+                console.error('Failed to open sequence from cross-goal dashboard:', err);
+              }
               setAppMode('single');
             }}
           />
