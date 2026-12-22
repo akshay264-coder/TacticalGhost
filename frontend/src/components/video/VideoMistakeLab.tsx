@@ -1,0 +1,1391 @@
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import {
+  UploadCloud,
+  Video,
+  Trash2,
+  Loader2,
+  AlertCircle,
+  CheckCircle2,
+  Crosshair,
+  RotateCcw,
+  ArrowRight,
+  Flag,
+  Play,
+  SlidersHorizontal,
+} from 'lucide-react';
+import {
+  GoalMistakeAnalysis,
+  GoalMistakeItem,
+  TrackingFrame,
+  VisualizationLayersConfig,
+} from '../../types/tactical';
+import { VideoUploadJob, VideoUploadStatus } from '../../types/videoUploads';
+import {
+  analyzeVideoJob,
+  deleteVideoJob,
+  getVideoJob,
+  getVideoPreviewUrl,
+  getVideoSourceUrl,
+  listVideoJobs,
+  refreshPreviewWindow,
+  uploadVideoClip,
+} from '../../services/videoUploadsApi';
+import { fetchGoalMistakes, fetchSequenceTracking } from '../../services/api';
+import { TacticalPitch } from '../pitch/TacticalPitch';
+import { GoalMistakesPanel, formatMatchTime } from '../modules/GoalMistakesPanel';
+
+interface VideoMistakeLabProps {
+  onOpenInMatchIntelligence: (sequenceId: string) => void;
+}
+
+const PROCESSING_STATUSES: VideoUploadStatus[] = [
+  'queued',
+  'tracking',
+  'projecting',
+  'analyzing_mistakes',
+];
+
+const PIPELINE_STAGES: Array<{ key: VideoUploadStatus; label: string }> = [
+  { key: 'queued', label: 'Queued' },
+  { key: 'tracking', label: 'Tracking Players' },
+  { key: 'projecting', label: 'Pitch Projection' },
+  { key: 'analyzing_mistakes', label: 'Mistake Analysis' },
+  { key: 'ready', label: 'Ready' },
+];
+
+const PITCH_PRESETS: Record<string, { label: string; points: number[][] }> = {
+  full_pitch: {
+    label: 'Full Pitch (105 × 68m)',
+    points: [
+      [0, 68],
+      [105, 68],
+      [105, 0],
+      [0, 0],
+    ],
+  },
+  left_half: {
+    label: 'Left Half (0–52.5m)',
+    points: [
+      [0, 68],
+      [52.5, 68],
+      [52.5, 0],
+      [0, 0],
+    ],
+  },
+  right_half: {
+    label: 'Right Half (52.5–105m)',
+    points: [
+      [52.5, 68],
+      [105, 68],
+      [105, 0],
+      [52.5, 0],
+    ],
+  },
+  left_box: {
+    label: 'Left Penalty Box',
+    points: [
+      [0, 54.16],
+      [16.5, 54.16],
+      [16.5, 13.84],
+      [0, 13.84],
+    ],
+  },
+  right_box: {
+    label: 'Right Penalty Box',
+    points: [
+      [88.5, 54.16],
+      [105, 54.16],
+      [105, 13.84],
+      [88.5, 13.84],
+    ],
+  },
+};
+
+const labPitchConfig: VisualizationLayersConfig = {
+  showPitchControl: false,
+  pitchControlOpacity: 0.5,
+  pitchControlMode: 'dual',
+  showPlayerTrails: false,
+  trailLength: 8,
+  trailTarget: 'selected',
+  showVelocityArrows: false,
+  showAccelerationBadges: false,
+  showPassingLanes: false,
+  passingLaneFilter: 'all',
+  showDefensiveBlock: false,
+  defendingTeam: 'Home',
+  showDefensiveLineHeight: false,
+  showInterLineGaps: false,
+  showCoverShadows: false,
+  showPressingVectors: false,
+  showTimeThresholds: false,
+  showRuns: false,
+  showVacatedSpace: false,
+  showDecisions: false,
+  showTacticalZones: false,
+};
+
+function statusBadgeStyle(status: VideoUploadStatus): string {
+  if (status === 'ready') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  if (status === 'failed') return 'bg-red-50 text-red-700 border-red-200';
+  if (PROCESSING_STATUSES.includes(status)) return 'bg-[#FEF3E8] text-[#C8640C] border-[#FCD8B3]';
+  return 'bg-[#FAF7F2] text-[#525252] border-[#E5E0D8]';
+}
+
+function findNearestFrameIndex(frames: TrackingFrame[], timeS: number): number {
+  if (!frames.length) return 0;
+  let bestIdx = 0;
+  let bestDiff = Math.abs(frames[0].time_s - timeS);
+  for (let i = 1; i < frames.length; i++) {
+    const diff = Math.abs(frames[i].time_s - timeS);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
+  onOpenInMatchIntelligence,
+}) => {
+  // Saved jobs state
+  const [jobs, setJobs] = useState<VideoUploadJob[]>([]);
+  const [jobsLoading, setJobsLoading] = useState<boolean>(true);
+  const [activeJob, setActiveJob] = useState<VideoUploadJob | null>(null);
+  const [forceConfigView, setForceConfigView] = useState<boolean>(false);
+
+  // Upload state
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+  const [uploading, setUploading] = useState<boolean>(false);
+  const [uploadTitle, setUploadTitle] = useState<string>('');
+  const [useYolo, setUseYolo] = useState<boolean>(true);
+  const [globalError, setGlobalError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Stage 2: Team selection & calibration state
+  const [homeClusterId, setHomeClusterId] = useState<0 | 1>(0);
+  const [homeDefendingSide, setHomeDefendingSide] = useState<'left' | 'right'>('left');
+  const [goalTimestampS, setGoalTimestampS] = useState<number | null>(null);
+  const [clipStartS, setClipStartS] = useState<number>(0);
+  const [clipEndS, setClipEndS] = useState<number>(25);
+  const [previewVersion, setPreviewVersion] = useState<number>(0);
+  const [refreshingPreview, setRefreshingPreview] = useState<boolean>(false);
+  const [autoCalibration, setAutoCalibration] = useState<boolean>(true);
+  const [pitchPresetKey, setPitchPresetKey] = useState<string>('full_pitch');
+  const [calCornersNorm, setCalCornersNorm] = useState<Array<[number, number]>>([]);
+  const [startingAnalysis, setStartingAnalysis] = useState<boolean>(false);
+  const miniVideoRef = useRef<HTMLVideoElement | null>(null);
+  const previewContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Stage 3: Split-screen mistake analysis state
+  const [trackingFrames, setTrackingFrames] = useState<TrackingFrame[]>([]);
+  const [mistakesAnalysis, setMistakesAnalysis] = useState<GoalMistakeAnalysis | null>(null);
+  const [analysisLoading, setAnalysisLoading] = useState<boolean>(false);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [defendingTeam, setDefendingTeam] = useState<'Home' | 'Away'>('Home');
+  const [currentFrameIndex, setCurrentFrameIndex] = useState<number>(0);
+  const [videoTimeS, setVideoTimeS] = useState<number>(0);
+  const [showPitchGuides, setShowPitchGuides] = useState<boolean>(false);
+  const [activeMistake, setActiveMistake] = useState<GoalMistakeItem | null>(null);
+  const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
+  const mainVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  // Load saved jobs
+  const refreshJobs = useCallback(async () => {
+    try {
+      const list = await listVideoJobs();
+      setJobs(list);
+    } catch (err) {
+      console.error('Failed to list video jobs:', err);
+    } finally {
+      setJobsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshJobs();
+  }, [refreshJobs]);
+
+  // Sync Stage 2 defaults when active job changes
+  const selectJob = useCallback((job: VideoUploadJob, openConfig = false) => {
+    setGlobalError(null);
+    setActiveJob(job);
+    setForceConfigView(openConfig);
+    setHomeClusterId(job.home_cluster_id === 1 ? 1 : 0);
+    setHomeDefendingSide(job.home_defending_side === 'right' ? 'right' : 'left');
+    setGoalTimestampS(job.goal_timestamp_s ?? null);
+    const dur = job.video_meta?.duration_s ?? 25;
+    const defaultStart = job.clip_window?.start_time_s ?? 0;
+    const defaultEnd =
+      job.clip_window?.end_time_s ?? (dur > 45 ? Math.min(dur, 25) : Math.max(1, dur));
+    setClipStartS(defaultStart);
+    setClipEndS(defaultEnd);
+    setPreviewVersion(Date.now());
+    setCalCornersNorm([]);
+    setAutoCalibration(true);
+    setDefendingTeam('Home');
+    setActiveMistake(null);
+    setSelectedPlayerId(null);
+    setCurrentFrameIndex(0);
+    if (job.status !== 'ready') {
+      setTrackingFrames([]);
+      setMistakesAnalysis(null);
+    }
+  }, []);
+
+  // Poll active job status every 1s while processing
+  useEffect(() => {
+    if (!activeJob || !PROCESSING_STATUSES.includes(activeJob.status)) return;
+
+    const timer = window.setInterval(async () => {
+      try {
+        const fresh = await getVideoJob(activeJob.job_id);
+        setActiveJob(fresh);
+        setJobs((prev) => prev.map((j) => (j.job_id === fresh.job_id ? fresh : j)));
+        if (fresh.status === 'ready') {
+          setForceConfigView(false);
+        }
+      } catch (err) {
+        console.error('Polling video job error:', err);
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [activeJob]);
+
+  // Fetch tracking + mistakes when active job is ready
+  useEffect(() => {
+    if (!activeJob || activeJob.status !== 'ready' || forceConfigView) return;
+    let cancelled = false;
+    setAnalysisLoading(true);
+    setAnalysisError(null);
+    setMistakesAnalysis(null);
+    setActiveMistake(null);
+
+    const seqId = `vid_${activeJob.job_id}`;
+    Promise.all([
+      fetchSequenceTracking(seqId),
+      fetchGoalMistakes(seqId, defendingTeam),
+    ])
+      .then(([trRes, mRes]) => {
+        if (cancelled) return;
+        setTrackingFrames(trRes.tracking.frames || []);
+        setMistakesAnalysis(mRes.analysis);
+        setAnalysisLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error('Error loading ready video analysis:', err);
+        setAnalysisError(err instanceof Error ? err.message : 'Failed to load tracking & mistake analysis.');
+        setAnalysisLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeJob?.job_id, activeJob?.status, forceConfigView, defendingTeam]);
+
+  // Upload handler
+  const handleFileUpload = async (file: File) => {
+    setGlobalError(null);
+    setUploading(true);
+    try {
+      const created = await uploadVideoClip(file, {
+        title: uploadTitle.trim() || undefined,
+        useYolo,
+      });
+      setUploadTitle('');
+      setJobs((prev) => [created, ...prev.filter((j) => j.job_id !== created.job_id)]);
+      selectJob(created, true);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Upload failed.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDeleteJob = async (jobId: string) => {
+    setGlobalError(null);
+    try {
+      await deleteVideoJob(jobId);
+      setJobs((prev) => prev.filter((j) => j.job_id !== jobId));
+      if (activeJob?.job_id === jobId) {
+        setActiveJob(null);
+        setTrackingFrames([]);
+        setMistakesAnalysis(null);
+        setActiveMistake(null);
+      }
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Failed to delete job.');
+    }
+  };
+
+  // Click handler for optional 4-point pitch calibration
+  const handlePreviewClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (autoCalibration || !previewContainerRef.current) return;
+    if (calCornersNorm.length >= 4) return;
+    const rect = previewContainerRef.current.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(rect.width, 1)));
+    const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(rect.height, 1)));
+    setCalCornersNorm((prev) => [...prev, [nx, ny]]);
+  };
+
+  // Refresh preview & jersey clusters on selected clip window
+  const handleDetectTeamsOnWindow = async () => {
+    if (!activeJob) return;
+    setGlobalError(null);
+    if (clipEndS <= clipStartS) {
+      setGlobalError('Clip End must be greater than Clip Start.');
+      return;
+    }
+    if (clipEndS - clipStartS > 45) {
+      setGlobalError('Selected clip window exceeds the maximum of 45 seconds.');
+      return;
+    }
+    setRefreshingPreview(true);
+    try {
+      const miniTime = miniVideoRef.current?.currentTime;
+      const previewTime =
+        miniTime !== undefined && miniTime >= clipStartS && miniTime <= clipEndS
+          ? Math.round(miniTime * 100) / 100
+          : Math.round(((clipStartS + clipEndS) / 2) * 100) / 100;
+
+      const updated = await refreshPreviewWindow(activeJob.job_id, {
+        start_time_s: clipStartS,
+        end_time_s: clipEndS,
+        preview_time_s: previewTime,
+        use_yolo: useYolo,
+      });
+      setActiveJob(updated);
+      setJobs((prev) => prev.map((j) => (j.job_id === updated.job_id ? updated : j)));
+      setPreviewVersion(Date.now());
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Failed to detect teams on selected clip.');
+    } finally {
+      setRefreshingPreview(false);
+    }
+  };
+
+  // Trigger backend tracking + goal mistake analysis
+  const handleStartAnalysis = async () => {
+    if (!activeJob) return;
+    setGlobalError(null);
+
+    if (clipEndS <= clipStartS) {
+      setGlobalError('Clip End must be greater than Clip Start.');
+      return;
+    }
+    if (clipEndS - clipStartS > 45) {
+      setGlobalError('Selected clip window exceeds the maximum of 45 seconds.');
+      return;
+    }
+
+    if (!autoCalibration && calCornersNorm.length !== 4) {
+      setGlobalError('Please click all 4 pitch corners on the preview image, or enable Auto Calibration.');
+      return;
+    }
+
+    setStartingAnalysis(true);
+    try {
+      const metaW = activeJob.video_meta?.width ?? 1280;
+      const metaH = activeJob.video_meta?.height ?? 720;
+      const calibrationPayload =
+        !autoCalibration && calCornersNorm.length === 4
+          ? {
+              image_points: calCornersNorm.map(([nx, ny]) => [
+                Math.round(nx * metaW * 10) / 10,
+                Math.round(ny * metaH * 10) / 10,
+              ]),
+              pitch_points: PITCH_PRESETS[pitchPresetKey].points,
+            }
+          : null;
+
+      const updated = await analyzeVideoJob(activeJob.job_id, {
+        home_cluster_id: homeClusterId,
+        defending_team: 'Home',
+        home_defending_side: homeDefendingSide,
+        goal_timestamp_s: goalTimestampS,
+        start_time_s: clipStartS,
+        end_time_s: clipEndS,
+        calibration_points: calibrationPayload,
+        sample_fps: 10.0,
+        use_yolo: useYolo,
+      });
+      setActiveJob(updated);
+      setJobs((prev) => prev.map((j) => (j.job_id === updated.job_id ? updated : j)));
+      setForceConfigView(false);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Failed to start analysis.');
+    } finally {
+      setStartingAnalysis(false);
+    }
+  };
+
+  // Video -> Pitch sync
+  const handleMainVideoTimeUpdate = () => {
+    const vid = mainVideoRef.current;
+    if (!vid) return;
+    setVideoTimeS(vid.currentTime);
+    if (trackingFrames.length === 0) return;
+    const nearestIdx = findNearestFrameIndex(trackingFrames, vid.currentTime);
+    setCurrentFrameIndex(nearestIdx);
+  };
+
+  // Click mistake card -> pause video, seek, jump pitch, highlight culprit + ghost
+  const handleSelectMistake = (mistake: GoalMistakeItem) => {
+    setActiveMistake(mistake);
+    const targetFrameNum = mistake.ghost_fix?.frame ?? mistake.key_frame;
+    let targetTimeS = mistake.time_s;
+
+    if (trackingFrames.length > 0) {
+      let bestIdx = 0;
+      let bestDiff = Infinity;
+      trackingFrames.forEach((f, idx) => {
+        const diff = Math.abs(f.frame - targetFrameNum);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestIdx = idx;
+        }
+      });
+      setCurrentFrameIndex(bestIdx);
+      targetTimeS = trackingFrames[bestIdx].time_s;
+    }
+
+    const vid = mainVideoRef.current;
+    if (vid) {
+      vid.pause();
+      try {
+        vid.currentTime = targetTimeS;
+      } catch {
+        // Ignore seek errors before metadata is loaded
+      }
+    }
+
+    const culpritId = mistake.ghost_fix?.culprit_player_id ?? mistake.involved_defenders[0] ?? null;
+    setSelectedPlayerId(culpritId);
+  };
+
+  const handleJumpToFrame = (frameNum: number, timeS: number) => {
+    let targetTimeS = timeS;
+    if (trackingFrames.length > 0) {
+      let bestIdx = 0;
+      let bestDiff = Infinity;
+      trackingFrames.forEach((f, idx) => {
+        const diff = Math.abs(f.frame - frameNum);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestIdx = idx;
+        }
+      });
+      setCurrentFrameIndex(bestIdx);
+      targetTimeS = trackingFrames[bestIdx].time_s;
+    }
+    const vid = mainVideoRef.current;
+    if (vid) {
+      vid.pause();
+      try {
+        vid.currentTime = targetTimeS;
+      } catch {
+        // Ignore seek errors before metadata is loaded
+      }
+    }
+  };
+
+  const currentFrame = trackingFrames[currentFrameIndex] || null;
+
+  const historyFrames = useMemo(() => {
+    if (!trackingFrames.length || currentFrameIndex <= 0) return [];
+    return trackingFrames.slice(Math.max(0, currentFrameIndex - 8), currentFrameIndex + 1);
+  }, [trackingFrames, currentFrameIndex]);
+
+  const culpritIds = useMemo(() => {
+    const set = new Set<string>();
+    if (activeMistake) {
+      (activeMistake.involved_defenders || []).forEach((id) => set.add(id));
+      if (activeMistake.ghost_fix?.culprit_player_id) {
+        set.add(activeMistake.ghost_fix.culprit_player_id);
+      }
+    }
+    return set;
+  }, [activeMistake]);
+
+  const showSplitView = activeJob?.status === 'ready' && !forceConfigView;
+  const isProcessing = !!activeJob && PROCESSING_STATUSES.includes(activeJob.status);
+
+  const effectivePitchConfig: VisualizationLayersConfig = useMemo(
+    () => ({
+      ...labPitchConfig,
+      defendingTeam,
+      showDefensiveBlock: showPitchGuides,
+      showDefensiveLineHeight: showPitchGuides,
+      showTacticalZones: showPitchGuides,
+      showVelocityArrows: showPitchGuides,
+      showPlayerTrails: showPitchGuides,
+    }),
+    [defendingTeam, showPitchGuides]
+  );
+
+  const analyzedWindow = useMemo(() => {
+    if (activeJob?.clip_window) {
+      return activeJob.clip_window;
+    }
+    if (trackingFrames.length > 0) {
+      return {
+        start_time_s: trackingFrames[0].time_s,
+        end_time_s: trackingFrames[trackingFrames.length - 1].time_s,
+      };
+    }
+    return null;
+  }, [activeJob?.clip_window, trackingFrames]);
+
+  const isOutsideAnalyzedWindow = useMemo(() => {
+    if (!analyzedWindow || trackingFrames.length === 0) return false;
+    return videoTimeS < analyzedWindow.start_time_s - 0.4 || videoTimeS > analyzedWindow.end_time_s + 0.4;
+  }, [analyzedWindow, trackingFrames.length, videoTimeS]);
+
+  return (
+    <div className="space-y-5 text-[#171717]">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-[#E5E0D8] rounded-2xl p-4 sm:p-5 shadow-sm">
+        <div className="flex items-center space-x-3">
+          <div className="w-10 h-10 rounded-xl bg-[#FEF3E8] border border-[#FCD8B3] flex items-center justify-center text-[#F28C28]">
+            <Video className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-lg font-extrabold tracking-tight text-[#171717]">
+              Video Mistake Lab
+            </h2>
+            <p className="text-xs text-[#525252]">
+              Upload a short clip → pick your Home Team jersey colour → analyze conceded-goal mistakes synced on video &amp; pitch.
+            </p>
+          </div>
+        </div>
+        {showSplitView && activeJob && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setForceConfigView(true)}
+              className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#F0EAE0] border border-[#E5E0D8] text-xs font-bold text-[#171717] transition"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#525252]" />
+              <span>Reconfigure</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenInMatchIntelligence(`vid_${activeJob.job_id}`)}
+              className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-[#F28C28] hover:bg-[#E07B18] text-white text-xs font-bold shadow-sm transition"
+            >
+              <span>Open in Match Intelligence</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Global Error */}
+      {globalError && (
+        <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 flex items-center justify-between text-xs text-red-700">
+          <div className="flex items-center space-x-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+            <span>{globalError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setGlobalError(null)}
+            className="text-red-700 font-bold hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Main Grid: Saved Jobs Sidebar + Active Stage */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Sidebar: Upload Dropzone & Saved Jobs */}
+        <aside className="lg:col-span-3 space-y-4">
+          {/* Upload Card */}
+          <div className="bg-white border border-[#E5E0D8] rounded-2xl p-4 shadow-sm space-y-3">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#525252]">
+              1. Upload Match Clip
+            </h3>
+
+            <input
+              type="text"
+              value={uploadTitle}
+              onChange={(e) => setUploadTitle(e.target.value)}
+              placeholder="Clip title (optional)"
+              className="w-full px-3 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5E0D8] text-xs text-[#171717] placeholder:text-[#8C857A] focus:outline-none focus:border-[#F28C28]"
+            />
+
+            <label className="flex items-center space-x-2 text-[11px] text-[#525252] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={useYolo}
+                onChange={(e) => setUseYolo(e.target.checked)}
+                className="rounded border-[#E5E0D8] accent-[#F28C28]"
+              />
+              <span>Use YOLOv8 detector (slower on CPU)</span>
+            </label>
+
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                const f = e.dataTransfer.files?.[0];
+                if (f) handleFileUpload(f);
+              }}
+              onClick={() => !uploading && fileInputRef.current?.click()}
+              className={`border-2 border-dashed rounded-xl p-5 text-center cursor-pointer transition ${
+                isDragging
+                  ? 'border-[#F28C28] bg-[#FEF3E8]'
+                  : 'border-[#D8D1C6] bg-[#FAF7F2] hover:border-[#F28C28]/70'
+              }`}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".mp4,.mov,.m4v,.webm"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleFileUpload(f);
+                  e.target.value = '';
+                }}
+              />
+              {uploading ? (
+                <div className="flex flex-col items-center space-y-2">
+                  <Loader2 className="w-6 h-6 text-[#F28C28] animate-spin" />
+                  <span className="text-xs font-bold text-[#171717]">Uploading &amp; detecting jerseys...</span>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center space-y-1.5">
+                  <UploadCloud className="w-7 h-7 text-[#F28C28]" />
+                  <span className="text-xs font-bold text-[#171717]">
+                    Drop clip or click to browse
+                  </span>
+                  <span className="text-[10px] text-[#525252]">.mp4, .mov, .m4v, .webm</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Saved Jobs List */}
+          <div className="bg-white border border-[#E5E0D8] rounded-2xl p-4 shadow-sm space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#525252]">
+                Saved Clips ({jobs.length})
+              </h3>
+            </div>
+
+            {jobsLoading ? (
+              <div className="py-6 flex items-center justify-center text-xs text-[#525252] space-x-2">
+                <Loader2 className="w-4 h-4 animate-spin text-[#F28C28]" />
+                <span>Loading clips...</span>
+              </div>
+            ) : jobs.length === 0 ? (
+              <div className="py-5 text-center text-xs text-[#525252] bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl">
+                No uploaded clips yet.
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+                {jobs.map((job) => {
+                  const isCurrent = activeJob?.job_id === job.job_id;
+                  return (
+                    <div
+                      key={job.job_id}
+                      className={`p-2.5 rounded-xl border transition space-y-2 ${
+                        isCurrent
+                          ? 'bg-[#FEF3E8]/60 border-[#F28C28]'
+                          : 'bg-[#FAF7F2] border-[#E5E0D8] hover:border-[#F28C28]/50'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-[#171717] truncate" title={job.title}>
+                            {job.title}
+                          </div>
+                          <div className="text-[10px] font-mono text-[#525252]">
+                            {job.video_meta ? `${job.video_meta.duration_s}s • ${job.video_meta.width}×${job.video_meta.height}` : job.original_filename}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full border ${statusBadgeStyle(job.status)}`}
+                        >
+                          {job.status.replace('_', ' ')}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => selectJob(job, job.status !== 'ready')}
+                          className="flex-1 inline-flex items-center justify-center space-x-1 px-2.5 py-1 rounded-lg bg-white hover:bg-[#F5F0E6] border border-[#E5E0D8] text-[11px] font-bold text-[#171717] transition"
+                        >
+                          <Play className="w-3 h-3 text-[#F28C28]" />
+                          <span>Load</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteJob(job.job_id)}
+                          className="p-1.5 rounded-lg bg-white hover:bg-red-50 border border-[#E5E0D8] hover:border-red-200 text-[#525252] hover:text-red-600 transition"
+                          title="Delete clip"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </aside>
+
+        {/* Main Workspace Area */}
+        <section className="lg:col-span-9 space-y-5">
+          {/* Empty State */}
+          {!activeJob && (
+            <div className="bg-white border border-[#E5E0D8] rounded-2xl p-10 text-center shadow-sm space-y-3">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-[#FAF7F2] border border-[#E5E0D8] flex items-center justify-center text-[#F28C28]">
+                <UploadCloud className="w-7 h-7" />
+              </div>
+              <h3 className="text-base font-extrabold text-[#171717]">
+                Start with a short football clip
+              </h3>
+              <p className="text-xs text-[#525252] max-w-md mx-auto leading-relaxed">
+                Upload an `.mp4` or `.mov` clip on the left (or load a saved clip). TacticalGhost will auto-detect the two jersey colours so you can pick your Home Team and inspect conceded-goal mistakes with counterfactual Ghost Defender fixes.
+              </p>
+            </div>
+          )}
+
+          {/* Processing Progress Banner */}
+          {activeJob && isProcessing && (
+            <div className="bg-white border border-[#FCD8B3] rounded-2xl p-6 shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-2.5">
+                  <Loader2 className="w-5 h-5 text-[#F28C28] animate-spin" />
+                  <div>
+                    <h3 className="text-sm font-extrabold text-[#171717]">
+                      Processing {activeJob.title}
+                    </h3>
+                    <p className="text-xs text-[#525252] capitalize">
+                      Stage: {activeJob.status.replace('_', ' ')} ({Math.round(activeJob.progress_pct)}%)
+                    </p>
+                  </div>
+                </div>
+                <span className="text-sm font-mono font-extrabold text-[#F28C28]">
+                  {Math.round(activeJob.progress_pct)}%
+                </span>
+              </div>
+
+              <div className="w-full h-2.5 bg-[#FAF7F2] rounded-full overflow-hidden border border-[#E5E0D8]">
+                <div
+                  className="h-full bg-[#F28C28] transition-all duration-300"
+                  style={{ width: `${Math.max(4, Math.min(100, activeJob.progress_pct))}%` }}
+                />
+              </div>
+
+              <div className="grid grid-cols-5 gap-2 text-[10px]">
+                {PIPELINE_STAGES.map((st, idx) => {
+                  const activeIdx = PIPELINE_STAGES.findIndex((s) => s.key === activeJob.status);
+                  const done = idx < activeIdx;
+                  const current = idx === activeIdx;
+                  return (
+                    <div
+                      key={st.key}
+                      className={`px-2 py-1.5 rounded-lg border text-center font-bold ${
+                        done
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                          : current
+                          ? 'bg-[#FEF3E8] border-[#F28C28] text-[#C8640C]'
+                          : 'bg-[#FAF7F2] border-[#E5E0D8] text-[#8C857A]'
+                      }`}
+                    >
+                      {st.label}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Failed State */}
+          {activeJob && activeJob.status === 'failed' && !forceConfigView && (
+            <div className="bg-red-50 border border-red-200 rounded-2xl p-5 space-y-3">
+              <div className="flex items-start space-x-2.5">
+                <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                <div>
+                  <h3 className="text-sm font-extrabold text-red-800">Analysis Failed</h3>
+                  <p className="text-xs text-red-700 mt-1 font-mono break-all">
+                    {activeJob.error || 'Unknown pipeline error.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setForceConfigView(true)}
+                className="px-3.5 py-1.5 rounded-lg bg-white border border-red-200 text-xs font-bold text-red-700 hover:bg-red-100 transition"
+              >
+                Adjust Settings &amp; Retry
+              </button>
+            </div>
+          )}
+
+          {/* Stage 2: Team Selection & Calibration */}
+          {activeJob && !isProcessing && (activeJob.status === 'uploaded' || activeJob.status === 'failed' || forceConfigView) && (
+            <div className="bg-white border border-[#E5E0D8] rounded-2xl p-5 shadow-sm space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E0D8] pb-3">
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#171717]">
+                    2. Select Home Team &amp; Pitch Calibration
+                  </h3>
+                  <p className="text-xs text-[#525252]">
+                    {activeJob.title}
+                    {activeJob.video_meta
+                      ? ` • ${activeJob.video_meta.width}×${activeJob.video_meta.height} @ ${activeJob.video_meta.fps} fps (${activeJob.video_meta.duration_s}s)`
+                      : ''}
+                  </p>
+                </div>
+                <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-[#FAF7F2] border border-[#E5E0D8] text-[#525252]">
+                  Detector: {activeJob.detector_backend || 'auto'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+                {/* Preview Image with Cluster Sample Boxes + Optional 4-Point Calibration */}
+                <div className="xl:col-span-7 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-[#171717]">
+                      {autoCalibration
+                        ? 'Preview Frame (auto-detected jersey clusters)'
+                        : `Click 4 pitch corners (${calCornersNorm.length}/4)`}
+                    </span>
+                    {!autoCalibration && calCornersNorm.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCalCornersNorm([])}
+                        className="inline-flex items-center space-x-1 text-[11px] font-bold text-[#F28C28] hover:underline"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Reset corners</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div
+                    ref={previewContainerRef}
+                    onClick={handlePreviewClick}
+                    className={`relative w-full rounded-xl overflow-hidden border bg-[#171717] ${
+                      !autoCalibration ? 'cursor-crosshair border-[#F28C28]' : 'border-[#E5E0D8]'
+                    }`}
+                  >
+                    <img
+                      src={`${getVideoPreviewUrl(activeJob.job_id)}?t=${previewVersion}`}
+                      alt="Video preview frame"
+                      className="w-full h-auto block select-none pointer-events-none"
+                    />
+                    <svg
+                      viewBox="0 0 1 1"
+                      preserveAspectRatio="none"
+                      className="absolute inset-0 w-full h-full pointer-events-none"
+                    >
+                      {/* Cluster bounding boxes */}
+                      {activeJob.clusters.map((cluster) => {
+                        const isHome = cluster.cluster_id === homeClusterId;
+                        return cluster.sample_boxes.map((sb, idx) => {
+                          const [x1, y1, x2, y2] = sb.box_norm;
+                          return (
+                            <rect
+                              key={`c${cluster.cluster_id}-b${idx}`}
+                              x={x1}
+                              y={y1}
+                              width={Math.max(0.005, x2 - x1)}
+                              height={Math.max(0.005, y2 - y1)}
+                              fill="none"
+                              stroke={cluster.hex_color}
+                              strokeWidth={isHome ? 0.006 : 0.003}
+                              strokeDasharray={isHome ? undefined : '0.012,0.008'}
+                              opacity={isHome ? 0.95 : 0.75}
+                            />
+                          );
+                        });
+                      })}
+
+                      {/* 4-point calibration overlay */}
+                      {!autoCalibration && calCornersNorm.length > 1 && (
+                        <polygon
+                          points={calCornersNorm.map(([x, y]) => `${x},${y}`).join(' ')}
+                          fill="rgba(242,140,40,0.16)"
+                          stroke="#F28C28"
+                          strokeWidth="0.004"
+                        />
+                      )}
+                      {!autoCalibration &&
+                        calCornersNorm.map(([x, y], idx) => (
+                          <g key={`pin-${idx}`}>
+                            <circle
+                              cx={x}
+                              cy={y}
+                              r="0.016"
+                              fill="#F28C28"
+                              stroke="#ffffff"
+                              strokeWidth="0.004"
+                            />
+                            <text
+                              x={x}
+                              y={y + 0.006}
+                              fill="#ffffff"
+                              fontSize="0.022"
+                              fontWeight="bold"
+                              textAnchor="middle"
+                            >
+                              {idx + 1}
+                            </text>
+                          </g>
+                        ))}
+                    </svg>
+                  </div>
+
+                  {/* Calibration Mode Controls */}
+                  <div className="bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-3 space-y-2.5">
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <div className="flex items-center space-x-2">
+                        <Crosshair className="w-4 h-4 text-[#F28C28]" />
+                        <span className="text-xs font-bold text-[#171717]">
+                          Use Auto Calibration (recommended for quick run)
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={autoCalibration}
+                        onChange={(e) => {
+                          setAutoCalibration(e.target.checked);
+                          if (e.target.checked) setCalCornersNorm([]);
+                        }}
+                        className="accent-[#F28C28] w-4 h-4"
+                      />
+                    </label>
+                    {!autoCalibration && (
+                      <div className="pt-2 border-t border-[#E5E0D8] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <span className="text-[11px] text-[#525252]">
+                          Click corners clockwise (TL → TR → BR → BL) mapped to:
+                        </span>
+                        <select
+                          value={pitchPresetKey}
+                          onChange={(e) => setPitchPresetKey(e.target.value)}
+                          className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E5E0D8] text-xs font-semibold text-[#171717]"
+                        >
+                          {Object.entries(PITCH_PRESETS).map(([k, preset]) => (
+                            <option key={k} value={k}>
+                              {preset.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right Controls: Home Team Swatches, Defending Side, Goal Timestamp */}
+                <div className="xl:col-span-5 space-y-4">
+                  {/* Team Cluster Selection */}
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#525252]">
+                      Pick Home Team Jersey Colour
+                    </h4>
+                    {activeJob.clusters.length === 0 ? (
+                      <div className="p-3 rounded-xl bg-[#FAF7F2] border border-[#E5E0D8] text-xs text-[#525252]">
+                        No player clusters detected on preview frame. You can still run analysis with default clustering.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-2.5">
+                        {activeJob.clusters.map((cluster) => {
+                          const cid = cluster.cluster_id === 1 ? 1 : 0;
+                          const isHome = homeClusterId === cid;
+                          return (
+                            <button
+                              key={cluster.cluster_id}
+                              type="button"
+                              onClick={() => setHomeClusterId(cid)}
+                              className={`p-3 rounded-xl border text-left flex items-center justify-between transition ${
+                                isHome
+                                  ? 'bg-[#FEF3E8] border-[#F28C28] ring-1 ring-[#F28C28]/40 shadow-sm'
+                                  : 'bg-white border-[#E5E0D8] hover:border-[#F28C28]/50'
+                              }`}
+                            >
+                              <div className="flex items-center space-x-3">
+                                <span
+                                  className="w-10 h-10 rounded-xl border border-black/15 shadow-inner shrink-0"
+                                  style={{ backgroundColor: cluster.hex_color }}
+                                />
+                                <div>
+                                  <div className="text-xs font-extrabold text-[#171717]">
+                                    Cluster {cluster.cluster_id} ({cluster.hex_color.toUpperCase()})
+                                  </div>
+                                  <div className="text-[11px] text-[#525252]">
+                                    {cluster.sample_count} players detected
+                                  </div>
+                                </div>
+                              </div>
+                              <span
+                                className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
+                                  isHome
+                                    ? 'bg-[#F28C28] text-white border-[#F28C28]'
+                                    : 'bg-[#FAF7F2] text-[#525252] border-[#E5E0D8]'
+                                }`}
+                              >
+                                {isHome ? 'Home Team' : 'Away Team'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Home Defending Goal Toggle */}
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#525252]">
+                      Home Defending Goal
+                    </h4>
+                    <div className="grid grid-cols-2 gap-2">
+                      {([
+                        { id: 'left', label: 'Left (x=0m)' },
+                        { id: 'right', label: 'Right (x=105m)' },
+                      ] as const).map((side) => {
+                        const active = homeDefendingSide === side.id;
+                        return (
+                          <button
+                            key={side.id}
+                            type="button"
+                            onClick={() => setHomeDefendingSide(side.id)}
+                            className={`px-3 py-2 rounded-xl border text-xs font-bold transition ${
+                              active
+                                ? 'bg-[#171717] text-[#F5F0E6] border-[#171717]'
+                                : 'bg-white text-[#525252] border-[#E5E0D8] hover:text-[#171717]'
+                            }`}
+                          >
+                            {side.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Optional Goal Timestamp Picker */}
+                  <div className="space-y-2 bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#525252]">
+                        Opponent Goal Time (Optional)
+                      </h4>
+                      {goalTimestampS !== null && (
+                        <button
+                          type="button"
+                          onClick={() => setGoalTimestampS(null)}
+                          className="text-[10px] font-bold text-[#F28C28] hover:underline"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <video
+                      ref={miniVideoRef}
+                      src={getVideoSourceUrl(activeJob.job_id)}
+                      controls
+                      preload="metadata"
+                      className="w-full rounded-lg bg-black max-h-[150px]"
+                    />
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const t = Math.round((miniVideoRef.current?.currentTime ?? 0) * 100) / 100;
+                          setClipStartS(t);
+                          if (clipEndS <= t) setClipEndS(Math.min(activeJob.video_meta?.duration_s ?? t + 25, t + 25));
+                        }}
+                        className="px-2 py-1.5 rounded-lg bg-white hover:bg-[#FEF3E8] border border-[#E5E0D8] text-[10px] font-bold text-[#171717] transition"
+                      >
+                        Set Clip Start
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const t = Math.round((miniVideoRef.current?.currentTime ?? 0) * 100) / 100;
+                          setClipEndS(t);
+                        }}
+                        className="px-2 py-1.5 rounded-lg bg-white hover:bg-[#FEF3E8] border border-[#E5E0D8] text-[10px] font-bold text-[#171717] transition"
+                      >
+                        Set Clip End
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const t = miniVideoRef.current?.currentTime ?? 0;
+                          setGoalTimestampS(Math.round(t * 100) / 100);
+                        }}
+                        className="inline-flex items-center justify-center space-x-1 px-2 py-1.5 rounded-lg bg-white hover:bg-[#FEF3E8] border border-[#E5E0D8] text-[10px] font-bold text-[#171717] transition"
+                      >
+                        <Flag className="w-3 h-3 text-[#F28C28]" />
+                        <span>Set Goal</span>
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] font-mono text-[#525252] px-0.5">
+                      <span>Window: <strong className="text-[#171717]">{formatMatchTime(clipStartS)} → {formatMatchTime(clipEndS)}</strong> ({Math.max(0, clipEndS - clipStartS).toFixed(1)}s)</span>
+                      <span>Goal: <strong className="text-[#171717]">{goalTimestampS !== null ? formatMatchTime(goalTimestampS) : 'Auto'}</strong></span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={refreshingPreview}
+                      onClick={handleDetectTeamsOnWindow}
+                      className="w-full inline-flex items-center justify-center space-x-1.5 px-3 py-1.5 rounded-lg bg-[#171717] hover:bg-[#2a2a2a] disabled:opacity-60 text-[#F5F0E6] text-[11px] font-bold transition"
+                    >
+                      {refreshingPreview ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F28C28]" />
+                          <span>Detecting Teams...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Crosshair className="w-3.5 h-3.5 text-[#F28C28]" />
+                          <span>Detect Teams on Selected Clip</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Primary CTA */}
+                  <button
+                    type="button"
+                    disabled={startingAnalysis}
+                    onClick={handleStartAnalysis}
+                    className="w-full inline-flex items-center justify-center space-x-2 px-5 py-3 rounded-xl bg-[#F28C28] hover:bg-[#E07B18] disabled:opacity-60 text-white text-sm font-extrabold shadow-sm transition"
+                  >
+                    {startingAnalysis ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Starting Analysis...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Analyze Home Team Mistakes</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Stage 3: Split-Screen Mistake Analysis View */}
+          {showSplitView && activeJob && (
+            <div className="space-y-4">
+              {/* Metadata bar */}
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold">
+                  READY • vid_{activeJob.job_id}
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-white border border-[#E5E0D8] text-[#525252]">
+                  {trackingFrames.length} frames
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-white border border-[#E5E0D8] text-[#525252]">
+                  Detector: {activeJob.detector_backend || 'auto'}
+                </span>
+                {activeJob.calibration && (
+                  <span
+                    className={`px-2.5 py-1 rounded-full border ${
+                      activeJob.calibration.is_fallback
+                        ? 'bg-[#FEF3E8] border-[#FCD8B3] text-[#C8640C]'
+                        : 'bg-white border-[#E5E0D8] text-[#171717]'
+                    }`}
+                  >
+                    {activeJob.calibration.is_fallback ? 'Auto trapezoid calibration' : `Custom Homography (RMSE ${activeJob.calibration.reprojection_error_m ?? '—'}m)`}
+                  </span>
+                )}
+              </div>
+
+              {/* Left Video + Right TacticalPitch */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                {/* Left Pane: Video + Aligned SVG Pixel Box Overlay */}
+                <div className="bg-white border border-[#E5E0D8] rounded-2xl p-3 shadow-sm space-y-2">
+                  <div className="flex items-center justify-between text-xs px-1">
+                    <span className="font-extrabold text-[#171717]">Synced Match Video</span>
+                    <span className="font-mono text-[11px] text-[#525252]">
+                      {currentFrame ? (
+                        <>
+                          <strong className="text-[#171717]">{formatMatchTime(currentFrame.time_s)}</strong>
+                          <span className="text-[9px] text-[#8C857A] ml-1.5">f{currentFrame.frame}</span>
+                        </>
+                      ) : (
+                        'Loading...'
+                      )}
+                    </span>
+                  </div>
+                  <div className="relative w-full rounded-xl overflow-hidden bg-black">
+                    <video
+                      ref={mainVideoRef}
+                      src={getVideoSourceUrl(activeJob.job_id)}
+                      controls
+                      onLoadedMetadata={(e) => {
+                        const targetStart = activeJob.clip_window?.start_time_s ?? trackingFrames[0]?.time_s;
+                        if (targetStart !== undefined && targetStart > 0) {
+                          try {
+                            e.currentTarget.currentTime = targetStart;
+                          } catch {
+                            // Ignore seek errors
+                          }
+                        }
+                      }}
+                      onTimeUpdate={handleMainVideoTimeUpdate}
+                      onSeeked={handleMainVideoTimeUpdate}
+                      className="w-full h-auto block"
+                    />
+                    {/* Video Sync Guard Banner when outside analyzed clip window */}
+                    {isOutsideAnalyzedWindow && analyzedWindow && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/20 pointer-events-none">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const vid = mainVideoRef.current;
+                            if (vid) {
+                              vid.currentTime = analyzedWindow.start_time_s;
+                              setVideoTimeS(analyzedWindow.start_time_s);
+                            }
+                          }}
+                          className="pointer-events-auto inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-full bg-[#171717]/90 hover:bg-[#171717] text-[#F5F0E6] border border-[#F28C28] text-xs font-bold shadow-lg transition"
+                        >
+                          <span>
+                            Outside analyzed clip ({formatMatchTime(analyzedWindow.start_time_s)}–{formatMatchTime(analyzedWindow.end_time_s)})
+                          </span>
+                          <span className="text-[#F28C28]">• Jump to clip</span>
+                        </button>
+                      </div>
+                    )}
+                    {/* Aligned Bounding Box Overlay (hidden when outside analyzed clip window) */}
+                    {!isOutsideAnalyzedWindow && currentFrame?.pixel_boxes_norm && (
+                      <svg
+                        viewBox="0 0 1 1"
+                        preserveAspectRatio="none"
+                        className="absolute inset-0 w-full h-full pointer-events-none"
+                      >
+                        {Object.entries(currentFrame.pixel_boxes_norm).map(([pid, box]) => {
+                          if (!box || box.length < 4) return null;
+                          const [x1, y1, x2, y2] = box;
+                          const isHome = pid.startsWith('Home_');
+                          const isCulprit = culpritIds.has(pid);
+                          const jersey = pid.split('_').pop() || '';
+                          const shortTag = `${isHome ? 'H' : 'A'}${jersey}`;
+                          const stroke = isCulprit ? '#ef4444' : isHome ? '#3b82f6' : '#f87171';
+                          const strokeWidth = isCulprit ? 0.008 : 0.003;
+
+                          return (
+                            <g key={pid}>
+                              <rect
+                                x={x1}
+                                y={y1}
+                                width={Math.max(0.005, x2 - x1)}
+                                height={Math.max(0.005, y2 - y1)}
+                                fill={isCulprit ? 'rgba(239, 68, 68, 0.22)' : 'none'}
+                                stroke={stroke}
+                                strokeWidth={strokeWidth}
+                                className={isCulprit ? 'animate-pulse' : undefined}
+                              />
+                              <g>
+                                <rect
+                                  x={x1}
+                                  y={Math.max(0, y1 - 0.032)}
+                                  width={0.036}
+                                  height={0.028}
+                                  rx={0.006}
+                                  fill={isCulprit ? '#ef4444' : isHome ? '#1d4ed8' : '#171717'}
+                                  opacity={isCulprit ? 0.96 : 0.78}
+                                />
+                                <text
+                                  x={x1 + 0.018}
+                                  y={Math.max(0.02, y1 - 0.011)}
+                                  fill="#ffffff"
+                                  fontSize="0.019"
+                                  fontWeight="bold"
+                                  fontFamily="monospace"
+                                  textAnchor="middle"
+                                >
+                                  {shortTag}
+                                </text>
+                              </g>
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right Pane: TacticalPitch with Active Culprit & Ghost Fix */}
+                <div className="bg-white border border-[#E5E0D8] rounded-2xl p-3 shadow-sm space-y-2">
+                  <div className="flex items-center justify-between text-xs px-1">
+                    <span className="font-extrabold text-[#171717]">Projected 2D Pitch &amp; Ghost Fix</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowPitchGuides((prev) => !prev)}
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border transition ${
+                        showPitchGuides
+                          ? 'bg-[#171717] text-[#F5F0E6] border-[#171717]'
+                          : 'bg-[#FAF7F2] text-[#525252] border-[#E5E0D8] hover:text-[#171717]'
+                      }`}
+                    >
+                      {showPitchGuides ? 'Hide Guides' : 'Show Guides'}
+                    </button>
+                  </div>
+                  <TacticalPitch
+                    frame={currentFrame}
+                    historyFrames={historyFrames}
+                    selectedPlayerId={selectedPlayerId}
+                    onSelectPlayer={(p) => setSelectedPlayerId(p.player_id)}
+                    config={effectivePitchConfig}
+                    activeMistake={activeMistake}
+                    scorerApproach={mistakesAnalysis?.scorer_approach ?? null}
+                    defendingGoalX={mistakesAnalysis?.defending_goal_x}
+                  />
+                </div>
+              </div>
+
+              {/* Bottom Section: Reused GoalMistakesPanel */}
+              <div className="bg-white border border-[#E5E0D8] rounded-2xl p-4 sm:p-5 shadow-sm">
+                <div className="border-b border-[#E5E0D8] pb-2.5 mb-3">
+                  <h3 className="text-sm font-extrabold text-[#171717]">
+                    Goal-Conceded Mistakes &amp; Counterfactual Ghost Fixes
+                  </h3>
+                  <p className="text-xs text-[#525252]">
+                    Click any mistake card to pause the video, jump to the decisive frame, and highlight the culprit defender + Ghost fix on both panes.
+                  </p>
+                </div>
+                <GoalMistakesPanel
+                  analysis={mistakesAnalysis}
+                  loading={analysisLoading}
+                  error={analysisError}
+                  defendingTeam={defendingTeam}
+                  sequenceDefendingTeam={activeJob.defending_team}
+                  onChangeDefendingTeam={(team) => {
+                    if (team === defendingTeam) return;
+                    setActiveMistake(null);
+                    setSelectedPlayerId(null);
+                    setDefendingTeam(team);
+                  }}
+                  activeMistake={activeMistake}
+                  onSelectMistake={handleSelectMistake}
+                  onJumpToFrame={handleJumpToFrame}
+                  onClearMistake={() => setActiveMistake(null)}
+                />
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+};

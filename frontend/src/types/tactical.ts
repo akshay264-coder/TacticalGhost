@@ -24,6 +24,8 @@ export interface TrackingFrame {
   ball: BallPos;
   home_players: PlayerPos[];
   away_players: PlayerPos[];
+  pixel_boxes?: Record<string, number[]>;
+  pixel_boxes_norm?: Record<string, number[]>;
 }
 
 export interface MatchEvent {
@@ -256,4 +258,241 @@ export interface VisualizationLayersConfig {
 
   // Tactical pitch zones
   showTacticalZones: boolean;
+}
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export interface GhostFix {
+  culprit_player_id: string;
+  frame: number;
+  actual_position: Point2D;
+  ghost_position: Point2D;
+  target_zone: Point2D;
+  attacking_control_before: number;
+  attacking_control_after: number;
+  danger_reduction_pct: number;
+  recommendation: string;
+}
+
+export interface GoalMistakeItem {
+  mistake_type: string;
+  title: string;
+  severity: 'HIGH' | 'MEDIUM' | 'LOW';
+  severity_score: number;
+  frame_range: { start: number; end: number };
+  key_frame: number;
+  time_s: number;
+  timestamp_label?: string;
+  involved_defenders: string[];
+  involved_attackers: string[];
+  measured_evidence: Record<string, any>;
+  tactical_explanation: string;
+  coaching_correction: string;
+  evidence_note: string;
+  chance_delta_pct?: number;
+  ghost_fix?: GhostFix;
+}
+
+export interface ChanceTimelinePoint {
+  frame: number;
+  time_s: number;
+  timestamp_label: string;
+  goal_chance_pct: number;
+  home_stop_prob_pct: number;
+  ball_zone: string;
+  model_type: string;
+  is_calibrated_probability: boolean;
+}
+
+export interface MomentOption {
+  action_type: 'PASS' | 'CARRY' | 'SHOT' | string;
+  target_player_id: string | null;
+  target_jersey: string | null;
+  label: string;
+  is_actual_decision: boolean;
+  success_prob_pct: number;
+  goal_chance_pct: number;
+  xt_gain: number;
+  risk_level: string;
+}
+
+export interface MomentChances {
+  model_type: string;
+  is_calibrated_probability: boolean;
+  frame: number;
+  time_s: number;
+  timestamp_label: string;
+  chance_before_mistake_pct: number;
+  chance_after_mistake_pct: number;
+  chance_at_goal_pct: number;
+  home_stop_chance_pct: number;
+  options: MomentOption[];
+}
+
+export interface DefenderBypassed {
+  player_id: string;
+  jersey: string;
+  timestamp_label: string;
+  min_gap_m: number;
+  final_gap_m: number;
+  how_bypassed: string;
+}
+
+export interface ApproachPathPoint {
+  frame: number;
+  time_s: number;
+  timestamp_label: string;
+  x: number;
+  y: number;
+  speed: number;
+  goal_chance_pct: number;
+}
+
+export interface ScorerApproach {
+  scorer_id: string;
+  scorer_jersey: string;
+  start_zone: string;
+  finish_zone: string;
+  run_distance_m: number;
+  peak_speed_mps: number;
+  acceleration_burst_time: string;
+  approach_pattern: string;
+  defenders_bypassed: DefenderBypassed[];
+  approach_path: ApproachPathPoint[];
+}
+
+export interface GoalFinish {
+  shot_distance_m: number;
+  open_goal_angle_deg: number;
+  nearest_blocker_dist_m: number;
+  goalkeeper_offset_m: number | null;
+  blockers_in_cone: number;
+  final_goal_chance_pct: number;
+  model_type: string;
+  is_calibrated_probability: boolean;
+  approach_to_goal_story: string;
+}
+
+export interface SimpleStoryChapter {
+  step: number;
+  time_label: string;
+  time_s: number;
+  frame: number;
+  title: string;
+  body: string;
+  highlight_mistake_type: string | null;
+  highlight_player_id: string | null;
+}
+
+export interface SimpleTakeaway {
+  label: string;
+  text: string;
+}
+
+export interface SimpleSummary {
+  headline: string;
+  threat_verdict: string;
+  story_chapters: SimpleStoryChapter[];
+  key_takeaways: SimpleTakeaway[];
+}
+
+export interface EscapeLocalMatchup {
+  frame: number;
+  time_s: number;
+  timestamp_label: string;
+  defenders_in_zone: number;
+  attackers_in_zone: number;
+  ratio_label: string;
+  numerical_advantage: string;
+  goal_frame_defenders: number;
+  goal_frame_attackers: number;
+  goal_frame_ratio_label: string;
+}
+
+export interface EscapeMechanism {
+  mechanism_type: string;
+  label: string;
+  frame: number;
+  time_s: number;
+  timestamp_label: string;
+  involved_defenders: string[];
+  involved_attackers: string[];
+  evidence: Record<string, any>;
+  detail: string;
+}
+
+export interface EscapeTimelineStep {
+  step_number: number;
+  phase: string;
+  frame: number;
+  time_s: number;
+  timestamp_label: string;
+  headline: string;
+  detail: string;
+}
+
+export interface EscapeBreakdown {
+  local_matchup: EscapeLocalMatchup;
+  escape_mechanisms: EscapeMechanism[];
+  tactical_story: string;
+  timeline_steps: EscapeTimelineStep[];
+}
+
+export interface DefensiveAccountabilityRow {
+  defender_id: string;
+  min_dist_to_scorer_m: number;
+  max_dist_to_scorer_m: number;
+  dist_to_scorer_at_pass_m: number | null;
+  dist_to_scorer_at_shot_m: number;
+  peak_speed_mps: number;
+  linked_mistakes: string[];
+}
+
+export interface GoalMistakeAnalysis {
+  defending_team: 'Home' | 'Away';
+  attacking_team: 'Home' | 'Away';
+  defending_goal_x: number;
+  goal_x_inferred: boolean;
+  goal_frame: number | null;
+  goal_time_s: number | null;
+  goal_timestamp_label?: string;
+  shot_event: MatchEvent | null;
+  assist_event: MatchEvent | null;
+  scorer_id: string | null;
+  assister_id: string | null;
+  goalkeeper_id: string | null;
+  frame_range: { start: number; end: number } | null;
+  total_frames: number;
+  frames_analyzed: number;
+  data_quality: {
+    ball_coverage_pct: number;
+    min_defenders: number;
+    max_defenders: number;
+    status: string;
+  };
+  mistakes: GoalMistakeItem[];
+  primary_mistake: GoalMistakeItem | null;
+  max_counterfactual_reduction_pct: number;
+  escape_breakdown?: EscapeBreakdown | null;
+  chance_timeline?: ChanceTimelinePoint[];
+  moment_chances?: MomentChances | null;
+  scorer_approach?: ScorerApproach | null;
+  goal_finish?: GoalFinish | null;
+  simple_summary?: SimpleSummary | null;
+  defensive_accountability: DefensiveAccountabilityRow[];
+  timeline: Array<Record<string, any>>;
+  summary: string;
+  limitations: string[];
+}
+
+export interface GoalMistakesResponse {
+  sequence_id: string;
+  match_id: string | null;
+  title: string | null;
+  sequence_defending_team?: 'Home' | 'Away';
+  sequence_attacking_team?: 'Home' | 'Away';
+  analysis: GoalMistakeAnalysis;
 }

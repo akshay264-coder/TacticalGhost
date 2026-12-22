@@ -19,11 +19,12 @@ import {
   ExternalLink,
   Film,
   UploadCloud,
-  Crosshair
+  Crosshair,
+  Video
 } from 'lucide-react';
 
 interface MainDashboardProps {
-  onNavigate: (mode: 'dashboard' | 'video' | 'single' | 'comparison' | 'patterns' | 'opponent' | 'scouting' | 'coach' | 'reports') => void;
+  onNavigate: (mode: 'dashboard' | 'video' | 'video-lab' | 'single' | 'comparison' | 'patterns' | 'opponent' | 'scouting' | 'coach' | 'reports') => void;
   sequencesCount?: number;
 }
 
@@ -162,6 +163,28 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Card: Video Mistake Lab */}
+          <div
+            onClick={() => onNavigate('video-lab')}
+            className="group p-5 rounded-2xl bg-white border border-[#FCD8B3] hover:border-[#F28C28] hover:shadow-md transition cursor-pointer flex flex-col justify-between"
+          >
+            <div>
+              <div className="w-10 h-10 rounded-xl bg-[#FEF3E8] border border-[#FCD8B3] text-[#F28C28] flex items-center justify-center mb-3 group-hover:scale-105 transition">
+                <Video className="w-5 h-5" />
+              </div>
+              <h3 className="text-sm font-bold text-[#171717] group-hover:text-[#F28C28] transition">
+                Video Mistake Lab
+              </h3>
+              <p className="text-xs text-[#525252] mt-1.5 leading-relaxed">
+                Upload a clip, select your Home Team jersey colour, and inspect synced video + pitch goal mistakes with Ghost fixes.
+              </p>
+            </div>
+            <div className="mt-4 pt-3 border-t border-[#E5E0D8] flex items-center justify-between text-xs font-semibold text-[#F28C28]">
+              <span>Open Video Lab</span>
+              <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition" />
+            </div>
+          </div>
+
           {/* Card: Video Intelligence */}
           <div
             onClick={() => onNavigate('video')}

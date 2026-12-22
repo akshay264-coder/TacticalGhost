@@ -1,0 +1,110 @@
+import { GoalMistakeAnalysis, SequenceMeta, TrackingFrame } from './tactical';
+
+export type VideoUploadStatus =
+  | 'uploaded'
+  | 'queued'
+  | 'tracking'
+  | 'projecting'
+  | 'analyzing_mistakes'
+  | 'ready'
+  | 'failed';
+
+export interface VideoUploadMeta {
+  width: number;
+  height: number;
+  fps: number;
+  sampled_fps?: number;
+  total_frames: number;
+  processed_frames?: number;
+  duration_s: number;
+  preview_frame_index?: number;
+  preview_detections_count?: number;
+}
+
+export interface ClusterSampleBox {
+  box_px: [number, number, number, number];
+  box_norm: [number, number, number, number];
+}
+
+export interface JerseyCluster {
+  cluster_id: 0 | 1 | number;
+  hex_color: string;
+  rgb: [number, number, number];
+  lab_center: [number, number, number];
+  sample_count: number;
+  sample_boxes: ClusterSampleBox[];
+}
+
+export interface VideoCalibrationInfo {
+  is_valid: boolean;
+  is_fallback: boolean;
+  homography_matrix: number[][] | null;
+  reprojection_error_m: number | null;
+  image_points: number[][];
+  pitch_points: number[][];
+  pitch_dimensions: { length: number; width: number };
+}
+
+export interface VideoUploadJob {
+  job_id: string;
+  status: VideoUploadStatus;
+  progress_pct: number;
+  error: string | null;
+  sequence_id: string;
+  original_filename: string;
+  title: string;
+  video_meta: VideoUploadMeta | null;
+  clusters: JerseyCluster[];
+  home_cluster_id: number | null;
+  defending_team: 'Home' | 'Away';
+  home_defending_side?: 'left' | 'right' | null;
+  goal_timestamp_s?: number | null;
+  clip_window?: { start_time_s: number; end_time_s: number } | null;
+  calibration: VideoCalibrationInfo | null;
+  detector_backend: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CalibrationPointsPayload {
+  image_points: number[][];
+  pitch_points?: number[][];
+}
+
+export interface PreviewWindowPayload {
+  start_time_s: number;
+  end_time_s: number;
+  preview_time_s?: number | null;
+  use_yolo?: boolean;
+}
+
+export interface AnalyzeVideoPayload {
+  home_cluster_id: 0 | 1 | number;
+  defending_team?: 'Home' | 'Away';
+  home_defending_side?: 'left' | 'right';
+  goal_timestamp_s?: number | null;
+  start_time_s?: number | null;
+  end_time_s?: number | null;
+  calibration_points?: CalibrationPointsPayload | null;
+  sample_fps?: number;
+  use_yolo?: boolean;
+  title?: string;
+}
+
+export interface VideoTrackingResult {
+  sequence: SequenceMeta;
+  tracking: {
+    start_frame: number;
+    end_frame: number;
+    total_frames: number;
+    fps: number;
+    frames: TrackingFrame[];
+  };
+}
+
+export interface VideoMistakesResult {
+  sequence_id: string;
+  match_id: string | null;
+  title: string | null;
+  analysis: GoalMistakeAnalysis;
+}

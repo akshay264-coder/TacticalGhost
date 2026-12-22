@@ -11,7 +11,9 @@ import {
   PassingSynergyNetwork,
   DecisionEvaluation,
   PitchControlSurface,
-  VisualizationLayersConfig
+  VisualizationLayersConfig,
+  GoalMistakeAnalysis,
+  GoalMistakeItem
 } from './types/tactical';
 import {
   fetchSequences,
@@ -21,7 +23,8 @@ import {
   fetchPressingAnalysis,
   fetchPlayerInteractions,
   fetchDecisions,
-  fetchPitchControlSurface
+  fetchPitchControlSurface,
+  fetchGoalMistakes
 } from './services/api';
 import { TacticalPitch } from './components/pitch/TacticalPitch';
 import { PlaybackControls } from './components/controls/PlaybackControls';
@@ -31,6 +34,7 @@ import { DefensiveVulnerabilityPanel } from './components/modules/DefensiveVulne
 import { PressingPanel } from './components/modules/PressingPanel';
 import { PlayerInteractionsPanel } from './components/modules/PlayerInteractionsPanel';
 import { TacticalDecisionsPanel } from './components/modules/TacticalDecisionsPanel';
+import { GoalMistakesPanel } from './components/modules/GoalMistakesPanel';
 import { PlayerInspectorModal } from './components/inspector/PlayerInspectorModal';
 import { SequenceComparisonDashboard } from './components/comparison/SequenceComparisonDashboard';
 import { TacticalIntelligenceCentre } from './components/patterns/TacticalIntelligenceCentre';
@@ -39,6 +43,7 @@ import { PlayerScoutingCentre } from './components/scouting/PlayerScoutingCentre
 import { CoachDecisionCentre } from './components/coach/CoachDecisionCentre';
 import { ReportingCentre } from './components/reporting/ReportingCentre';
 import { VideoIntelligenceCentre } from './components/video/VideoIntelligenceCentre';
+import { VideoMistakeLab } from './components/video/VideoMistakeLab';
 
 import {
   Shield,
@@ -48,6 +53,7 @@ import {
   Sparkles,
   Loader2,
   AlertCircle,
+  AlertTriangle,
   RefreshCw,
   GitCompare,
   Compass,
@@ -56,7 +62,8 @@ import {
   FileText,
   LayoutDashboard,
   Activity,
-  Film
+  Film,
+  Video
 } from 'lucide-react';
 import { MainDashboard } from './components/dashboard/MainDashboard';
 
@@ -85,8 +92,9 @@ const defaultLayerConfig: VisualizationLayersConfig = {
 };
 
 export default function App() {
-  // Navigation mode: 'dashboard' vs 'video' vs 'single' pitch vs 'comparison' vs 'patterns' vs 'opponent' vs 'scouting' vs 'coach' vs 'reports'
-  const [appMode, setAppMode] = useState<'dashboard' | 'video' | 'single' | 'comparison' | 'patterns' | 'opponent' | 'scouting' | 'coach' | 'reports'>(() => {
+  // Navigation mode: 'dashboard' vs 'video' vs 'video-lab' vs 'single' pitch vs 'comparison' vs 'patterns' vs 'opponent' vs 'scouting' vs 'coach' vs 'reports'
+  const [appMode, setAppMode] = useState<'dashboard' | 'video' | 'video-lab' | 'single' | 'comparison' | 'patterns' | 'opponent' | 'scouting' | 'coach' | 'reports'>(() => {
+    if (window.location.search.includes('mode=video-lab') || window.location.search.includes('mode=lab')) return 'video-lab';
     if (window.location.search.includes('mode=video') || window.location.search.includes('mode=video-analysis')) return 'video';
     if (window.location.search.includes('mode=reports') || window.location.search.includes('mode=reporting')) return 'reports';
     if (window.location.search.includes('mode=coach')) return 'coach';
@@ -114,7 +122,7 @@ export default function App() {
 
   // Active module tab
   const [activeTab, setActiveTab] = useState<
-    'space_creation' | 'defensive_vulnerability' | 'pressing' | 'player_interactions' | 'tactical_decisions'
+    'space_creation' | 'defensive_vulnerability' | 'pressing' | 'player_interactions' | 'tactical_decisions' | 'goal_mistakes'
   >('space_creation');
 
   // Module data states
@@ -125,6 +133,10 @@ export default function App() {
   const [passingNetwork, setPassingNetwork] = useState<PassingSynergyNetwork | null>(null);
   const [decisionsData, setDecisionsData] = useState<DecisionEvaluation[]>([]);
   const [pitchControlSurface, setPitchControlSurface] = useState<PitchControlSurface | null>(null);
+  const [goalMistakeAnalysis, setGoalMistakeAnalysis] = useState<GoalMistakeAnalysis | null>(null);
+  const [goalMistakeLoading, setGoalMistakeLoading] = useState<boolean>(false);
+  const [goalMistakeError, setGoalMistakeError] = useState<string | null>(null);
+  const [activeMistake, setActiveMistake] = useState<GoalMistakeItem | null>(null);
 
   // Selected player inspector
   const [selectedPlayer, setSelectedPlayer] = useState<PlayerPos | null>(null);
@@ -169,6 +181,7 @@ export default function App() {
     setCurrentFrameIndex(0);
     pitchControlCacheRef.current.clear();
     setPitchControlSurface(null);
+    setActiveMistake(null);
     setLayersConfig(prev => ({ ...prev, defendingTeam: currentSequence.defending_team }));
 
     Promise.all([
@@ -206,6 +219,36 @@ export default function App() {
     const found = pool.find(p => p.player_id === selectedPlayer.player_id);
     return found || selectedPlayer;
   }, [selectedPlayer, currentFrame]);
+
+    // 2b. Fetch Goal-Conceded Mistake Analysis whenever sequence or defending team changes
+  useEffect(() => {
+    if (!currentSequence) return;
+    let cancelled = false;
+    setGoalMistakeLoading(true);
+    setGoalMistakeError(null);
+    setGoalMistakeAnalysis(null);
+    setActiveMistake(null);
+
+    fetchGoalMistakes(currentSequence.sequence_id, layersConfig.defendingTeam)
+      .then((res) => {
+        if (!cancelled) {
+          setGoalMistakeAnalysis(res.analysis);
+          setGoalMistakeLoading(false);
+        }
+      })
+      .catch((err) => {
+        console.error('Goal mistakes fetch error:', err);
+        if (!cancelled) {
+          setGoalMistakeError('Failed to load goal-conceded mistake analysis for this sequence.');
+          setGoalMistakeAnalysis(null);
+          setGoalMistakeLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentSequence, layersConfig.defendingTeam]);
 
   // 3. Compute/Fetch frame-level analytics when current frame or defending team changes
   useEffect(() => {
@@ -319,6 +362,8 @@ export default function App() {
         setActiveTab('player_interactions');
       } else if (e.key === '5') {
         setActiveTab('tactical_decisions');
+      } else if (e.key === '6') {
+        setActiveTab('goal_mistakes');
       } else if (e.key.toLowerCase() === 'h') {
         setLayersConfig(prev => ({ ...prev, showPitchControl: !prev.showPitchControl }));
       } else if (e.key.toLowerCase() === 'd') {
@@ -417,6 +462,17 @@ export default function App() {
             >
               <Film className={`w-3.5 h-3.5 ${appMode === 'video' ? 'text-[#F28C28]' : ''}`} />
               <span>Video Analysis</span>
+            </button>
+            <button
+              onClick={() => setAppMode('video-lab')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
+                appMode === 'video-lab'
+                  ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
+                  : 'text-[#525252] hover:text-[#171717]'
+              }`}
+            >
+              <Video className={`w-3.5 h-3.5 ${appMode === 'video-lab' ? 'text-[#F28C28]' : ''}`} />
+              <span>Video Lab</span>
             </button>
             <button
               onClick={() => setAppMode('single')}
@@ -561,6 +617,23 @@ export default function App() {
               setAppMode('single');
             }}
           />
+        ) : appMode === 'video-lab' ? (
+          <VideoMistakeLab
+            onOpenInMatchIntelligence={async (sequenceId) => {
+              try {
+                const updatedSeqs = await fetchSequences();
+                setSequences(updatedSeqs);
+                const found = updatedSeqs.find((s) => s.sequence_id === sequenceId);
+                if (found) {
+                  setCurrentSequence(found);
+                  setActiveTab('goal_mistakes');
+                }
+              } catch (err) {
+                console.error('Failed to refresh sequences for uploaded video:', err);
+              }
+              setAppMode('single');
+            }}
+          />
         ) : appMode === 'reports' ? (
           <ReportingCentre />
         ) : appMode === 'coach' ? (
@@ -608,6 +681,9 @@ export default function App() {
                   selectedPlayerId={selectedPlayer?.player_id || null}
                   onSelectPlayer={(p) => setSelectedPlayer(p)}
                   config={layersConfig}
+                  activeMistake={activeMistake}
+                  scorerApproach={activeTab === 'goal_mistakes' ? (goalMistakeAnalysis?.scorer_approach ?? null) : null}
+                  defendingGoalX={goalMistakeAnalysis?.defending_goal_x}
                 />
 
                 {/* Selected Player Floating Inspector */}
@@ -647,7 +723,7 @@ export default function App() {
             {/* Right Column: Tactical Intelligence Dock (5 Core Modules) */}
             <div className="lg:col-span-5 xl:col-span-4 flex flex-col space-y-3 bg-white border border-[#E5E0D8] rounded-2xl p-4 shadow-sm text-[#171717]">
               {/* Module Selection Navigation Tabs */}
-              <div className="grid grid-cols-5 gap-1 p-1 bg-[#FAF7F2] rounded-xl border border-[#E5E0D8] text-xs font-medium">
+              <div className="grid grid-cols-6 gap-1 p-1 bg-[#FAF7F2] rounded-xl border border-[#E5E0D8] text-xs font-medium">
                 <button
                   onClick={() => setActiveTab('space_creation')}
                   className={`p-2 rounded-lg flex flex-col items-center justify-center space-y-1 transition ${
@@ -708,6 +784,18 @@ export default function App() {
                   <Shuffle className={`w-4 h-4 ${activeTab === 'tactical_decisions' ? 'text-[#F28C28]' : ''}`} />
                   <span className="text-[10px] tracking-tight">Decisions</span>
                 </button>
+                <button
+                  onClick={() => setActiveTab('goal_mistakes')}
+                  className={`p-2 rounded-lg flex flex-col items-center justify-center space-y-1 transition ${
+                    activeTab === 'goal_mistakes'
+                      ? 'bg-white text-[#171717] border border-[#E5E0D8] shadow-sm font-bold'
+                      : 'text-[#525252] hover:text-[#171717]'
+                  }`}
+                  title="Goal Mistakes & Counterfactual Ghost Fix (Key 6)"
+                >
+                  <AlertTriangle className={`w-4 h-4 ${activeTab === 'goal_mistakes' ? 'text-[#F28C28]' : ''}`} />
+                  <span className="text-[10px] tracking-tight">Mistakes</span>
+                </button>
               </div>
 
               {/* Module Tab Header */}
@@ -718,6 +806,7 @@ export default function App() {
                   {activeTab === 'pressing' && <span>Module 3: Pressing Intelligence</span>}
                   {activeTab === 'player_interactions' && <span>Module 4: Player Interaction Analysis</span>}
                   {activeTab === 'tactical_decisions' && <span>Module 5: Tactical Decision Intelligence</span>}
+                  {activeTab === 'goal_mistakes' && <span>Goal Mistakes &amp; Ghost Fix</span>}
                 </h3>
               </div>
 
@@ -756,6 +845,50 @@ export default function App() {
                 {activeTab === 'tactical_decisions' && (
                   <TacticalDecisionsPanel
                     evaluation={currentDecisionEval}
+                  />
+                )}
+
+                {activeTab === 'goal_mistakes' && (
+                  <GoalMistakesPanel
+                    analysis={goalMistakeAnalysis}
+                    loading={goalMistakeLoading}
+                    error={goalMistakeError}
+                    defendingTeam={layersConfig.defendingTeam}
+                    sequenceDefendingTeam={currentSequence?.defending_team}
+                    onChangeDefendingTeam={(team) =>
+                      setLayersConfig((prev) => ({ ...prev, defendingTeam: team }))
+                    }
+                    activeMistake={activeMistake}
+                    onSelectMistake={(mistake) => {
+                      setIsPlaying(false);
+                      setActiveMistake(mistake);
+                      const targetFrameNum = mistake.ghost_fix?.frame ?? mistake.key_frame;
+                      if (trackingFrames.length > 0) {
+                        let bestIdx = 0;
+                        let bestDiff = Infinity;
+                        trackingFrames.forEach((f, idx) => {
+                          const diff = Math.abs(f.frame - targetFrameNum);
+                          if (diff < bestDiff) {
+                            bestDiff = diff;
+                            bestIdx = idx;
+                          }
+                        });
+                        setCurrentFrameIndex(bestIdx);
+                        const frameObj = trackingFrames[bestIdx];
+                        const culpritId =
+                          mistake.ghost_fix?.culprit_player_id ?? mistake.involved_defenders[0];
+                        if (culpritId && frameObj) {
+                          const pool = [...frameObj.home_players, ...frameObj.away_players];
+                          const found = pool.find((p) => p.player_id === culpritId);
+                          if (found) setSelectedPlayer(found);
+                        }
+                      }
+                    }}
+                    onJumpToFrame={(frameNum) => {
+                      setIsPlaying(false);
+                      handleJumpToFrame(frameNum);
+                    }}
+                    onClearMistake={() => setActiveMistake(null)}
                   />
                 )}
               </div>

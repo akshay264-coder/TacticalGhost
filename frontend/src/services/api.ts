@@ -7,7 +7,8 @@ import {
   PassingOption,
   PassingSynergyNetwork,
   DecisionEvaluation,
-  PitchControlSurface
+  PitchControlSurface,
+  GoalMistakesResponse
 } from '../types/tactical';
 
 const BASE_URL = '/api';
@@ -81,6 +82,16 @@ export async function fetchDecisions(
     : `${BASE_URL}/analytics/sequence/${sequenceId}/decisions`;
   const res = await fetch(url);
   if (!res.ok) throw new Error('Failed to load decision intelligence');
+  return res.json();
+}
+
+export async function fetchGoalMistakes(
+  sequenceId: string,
+  defendingTeam?: string
+): Promise<GoalMistakesResponse> {
+  const teamParam = defendingTeam ? `?defending_team=${encodeURIComponent(defendingTeam)}` : '';
+  const res = await fetch(`${BASE_URL}/analytics/sequence/${sequenceId}/goal-mistakes${teamParam}`);
+  if (!res.ok) throw new Error(`Failed to load goal mistake analysis for ${sequenceId}`);
   return res.json();
 }
 

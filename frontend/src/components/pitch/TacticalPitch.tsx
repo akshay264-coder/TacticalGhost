@@ -10,7 +10,9 @@ import {
   VulnerableZone,
   DefensiveFrameAnalysis,
   PitchControlSurface,
-  VisualizationLayersConfig
+  VisualizationLayersConfig,
+  GoalMistakeItem,
+  ScorerApproach
 } from '../../types/tactical';
 
 interface TacticalPitchProps {
@@ -27,6 +29,9 @@ interface TacticalPitchProps {
   selectedPlayerId?: string | null;
   onSelectPlayer?: (player: PlayerPos) => void;
   config: VisualizationLayersConfig;
+  activeMistake?: GoalMistakeItem | null;
+  scorerApproach?: ScorerApproach | null;
+  defendingGoalX?: number;
 }
 
 export const TacticalPitch: React.FC<TacticalPitchProps> = React.memo(({
@@ -43,6 +48,9 @@ export const TacticalPitch: React.FC<TacticalPitchProps> = React.memo(({
   selectedPlayerId = null,
   onSelectPlayer,
   config,
+  activeMistake = null,
+  scorerApproach = null,
+  defendingGoalX,
 }) => {
   // Pitch dimensions in meters
   const PITCH_W = 105.0;
@@ -170,6 +178,12 @@ export const TacticalPitch: React.FC<TacticalPitchProps> = React.memo(({
           </marker>
           <marker id="arrow-press" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.5" markerHeight="3.5" orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#f43f5e" />
+          </marker>
+          <marker id="arrow-ghost-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#F28C28" />
+          </marker>
+          <marker id="arrow-approach" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#fde047" />
           </marker>
         </defs>
 
@@ -791,7 +805,191 @@ export const TacticalPitch: React.FC<TacticalPitchProps> = React.memo(({
           );
         })}
 
-        {/* 14. Ball (Gold) */}
+        {/* 14. Goal Mistake Culprit Highlight & Counterfactual Ghost Overlay */}
+        {activeMistake && (() => {
+          const allPlayers = [...frame.home_players, ...frame.away_players];
+          const culpritIds = new Set<string>(activeMistake.involved_defenders || []);
+          const gf = activeMistake.ghost_fix;
+          if (gf?.culprit_player_id) {
+            culpritIds.add(gf.culprit_player_id);
+          }
+
+          return (
+            <g>
+              {/* Pulsing red rings around culprit defenders on current frame */}
+              {allPlayers
+                .filter((p) => culpritIds.has(p.player_id))
+                .map((p) => (
+                  <g key={`culprit-${p.player_id}`}>
+                    <circle
+                      cx={p.x}
+                      cy={toSvgY(p.y)}
+                      r="3.2"
+                      fill="rgba(239, 68, 68, 0.16)"
+                      stroke="#ef4444"
+                      strokeWidth="0.55"
+                      className="animate-pulse"
+                    />
+                    <circle
+                      cx={p.x}
+                      cy={toSvgY(p.y)}
+                      r="4.2"
+                      fill="none"
+                      stroke="rgba(239, 68, 68, 0.55)"
+                      strokeWidth="0.3"
+                      strokeDasharray="1,1"
+                    />
+                  </g>
+                ))}
+
+              {/* Counterfactual Ghost Fix */}
+              {gf && (() => {
+                const ax = gf.actual_position.x;
+                const ay = toSvgY(gf.actual_position.y);
+                const gx = gf.ghost_position.x;
+                const gy = toSvgY(gf.ghost_position.y);
+                const tx = gf.target_zone.x;
+                const ty = toSvgY(gf.target_zone.y);
+                const jersey = gf.culprit_player_id.split('_').pop() || '';
+                const labelText =
+                  gf.danger_reduction_pct > 0
+                    ? `Ghost -${gf.danger_reduction_pct.toFixed(1)}%`
+                    : 'Ghost 0.0%';
+                const pillX = Math.min(PITCH_W - 14, Math.max(2, gx - 6.0));
+                const pillY = gy > 8 ? gy - 6.2 : gy + 3.0;
+
+                return (
+                  <g>
+                    {/* Subtle target zone marker */}
+                    <circle
+                      cx={tx}
+                      cy={ty}
+                      r="2.8"
+                      fill="rgba(242, 140, 40, 0.10)"
+                      stroke="rgba(242, 140, 40, 0.55)"
+                      strokeWidth="0.28"
+                      strokeDasharray="0.9,0.9"
+                    />
+                    {/* Directional dashed arrow from actual -> ghost */}
+                    <line
+                      x1={ax}
+                      y1={ay}
+                      x2={gx}
+                      y2={gy}
+                      stroke="#F28C28"
+                      strokeWidth="0.6"
+                      strokeDasharray="1.4,0.9"
+                      markerEnd="url(#arrow-ghost-orange)"
+                    />
+                    {/* Actual position anchor dot */}
+                    <circle
+                      cx={ax}
+                      cy={ay}
+                      r="1.0"
+                      fill="rgba(239, 68, 68, 0.85)"
+                      stroke="#ffffff"
+                      strokeWidth="0.25"
+                    />
+                    {/* Dashed orange ghost defender circle */}
+                    <circle
+                      cx={gx}
+                      cy={gy}
+                      r="2.1"
+                      fill="rgba(242, 140, 40, 0.25)"
+                      stroke="#F28C28"
+                      strokeWidth="0.55"
+                      strokeDasharray="1.1,0.7"
+                    />
+                    <text
+                      x={gx}
+                      y={gy + 0.65}
+                      fill="#F5F0E6"
+                      fontSize="1.35"
+                      fontWeight="bold"
+                      fontFamily="sans-serif"
+                      textAnchor="middle"
+                    >
+                      {jersey}
+                    </text>
+                    {/* Reduction label pill */}
+                    <rect
+                      x={pillX}
+                      y={pillY}
+                      width="12.0"
+                      height="3.0"
+                      rx="0.7"
+                      fill="#171717"
+                      stroke="#F28C28"
+                      strokeWidth="0.3"
+                    />
+                    <text
+                      x={pillX + 6.0}
+                      y={pillY + 2.0}
+                      fill="#F28C28"
+                      fontSize="1.35"
+                      fontWeight="bold"
+                      fontFamily="monospace"
+                      textAnchor="middle"
+                    >
+                      {labelText}
+                    </text>
+                  </g>
+                );
+              })()}
+            </g>
+          );
+        })()}
+
+        {/* 14b. Scorer Approach Trajectory & Goal Shot Cone */}
+        {scorerApproach && scorerApproach.approach_path.length >= 2 && (() => {
+          const path = scorerApproach.approach_path;
+          const ptsStr = path.map((pt) => `${pt.x},${toSvgY(pt.y)}`).join(' ');
+          const startPt = path[0];
+          const endPt = path[path.length - 1];
+          const goalX = defendingGoalX !== undefined ? defendingGoalX : (config.defendingTeam === 'Home' ? 0.0 : 105.0);
+          const nearFinish = Math.abs(frame.frame - endPt.frame) <= 30;
+
+          return (
+            <g>
+              {nearFinish && (
+                <polygon
+                  points={`${endPt.x},${toSvgY(endPt.y)} ${goalX},${toSvgY(30.34)} ${goalX},${toSvgY(37.66)}`}
+                  fill="rgba(253, 224, 71, 0.14)"
+                  stroke="rgba(253, 224, 71, 0.55)"
+                  strokeWidth="0.3"
+                  strokeDasharray="1.2,0.8"
+                />
+              )}
+              <polyline
+                points={ptsStr}
+                fill="none"
+                stroke="#fde047"
+                strokeWidth="0.55"
+                strokeDasharray="1.6,0.9"
+                markerEnd="url(#arrow-approach)"
+                opacity={0.92}
+              />
+              <circle
+                cx={startPt.x}
+                cy={toSvgY(startPt.y)}
+                r="1.15"
+                fill="#171717"
+                stroke="#fde047"
+                strokeWidth="0.4"
+              />
+              <circle
+                cx={endPt.x}
+                cy={toSvgY(endPt.y)}
+                r="1.5"
+                fill="rgba(253, 224, 71, 0.25)"
+                stroke="#fde047"
+                strokeWidth="0.45"
+              />
+            </g>
+          );
+        })()}
+
+        {/* 15. Ball (Gold) */}
         {ball.x !== null && (
           <g>
             <circle cx={bx} cy={by} r="2.0" fill="rgba(251, 191, 36, 0.25)" className="animate-ping" />
