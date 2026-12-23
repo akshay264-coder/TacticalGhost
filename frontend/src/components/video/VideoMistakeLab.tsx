@@ -24,7 +24,7 @@ import {
   TrackingFrame,
   VisualizationLayersConfig,
 } from '../../types/tactical';
-import { CandidateMoment, VideoUploadJob, VideoUploadStatus } from '../../types/videoUploads';
+import { CandidateMoment, VideoUploadJob, VideoUploadStatus, YoloModelOption } from '../../types/videoUploads';
 import {
   analyzeVideoJob,
   deleteVideoJob,
@@ -169,6 +169,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
   const [loadingDemo, setLoadingDemo] = useState<boolean>(false);
   const [uploadTitle, setUploadTitle] = useState<string>('');
   const [useYolo, setUseYolo] = useState<boolean>(true);
+  const [yoloModel, setYoloModel] = useState<YoloModelOption>('yolov8n.pt');
   const [globalError, setGlobalError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -231,6 +232,9 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     setActiveJob(job);
     setForceConfigView(openConfig);
     setHomeClusterId(job.home_cluster_id === 1 ? 1 : 0);
+    if (job.yolo_model === 'yolov8s.pt' || job.yolo_model === 'yolov8n.pt') {
+      setYoloModel(job.yolo_model);
+    }
     setHomeDefendingSide(job.home_defending_side === 'right' ? 'right' : 'left');
     setGoalTimestampS(job.goal_timestamp_s ?? null);
     const dur = job.video_meta?.duration_s ?? 25;
@@ -365,6 +369,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
       const created = await uploadVideoClip(file, {
         title: uploadTitle.trim() || undefined,
         useYolo,
+        yoloModel,
       });
       setUploadTitle('');
       setJobs((prev) => [created, ...prev.filter((j) => j.job_id !== created.job_id)]);
@@ -442,6 +447,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
         end_time_s: clipEndS,
         preview_time_s: previewTime,
         use_yolo: useYolo,
+        yolo_model: yoloModel,
       });
       setActiveJob(updated);
       setJobs((prev) => prev.map((j) => (j.job_id === updated.job_id ? updated : j)));
@@ -463,6 +469,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
       const res = await scanVideoMoments(activeJob.job_id, {
         home_cluster_id: homeClusterId,
         use_yolo: useYolo,
+        yolo_model: yoloModel,
       });
       setScannedMoments(res.moments || []);
       if (!res.moments || res.moments.length === 0) {
@@ -543,6 +550,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
         calibration_points: calibrationPayload,
         sample_fps: 10.0,
         use_yolo: useYolo,
+        yolo_model: yoloModel,
       });
       setExpectedRunId(updated.analysis_run_id ?? null);
       setActiveJob(updated);
@@ -917,15 +925,43 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
               className="w-full px-3 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5E0D8] text-xs text-[#171717] placeholder:text-[#8C857A] focus:outline-none focus:border-[#F28C28]"
             />
 
-            <label className="flex items-center space-x-2 text-[11px] text-[#525252] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={useYolo}
-                onChange={(e) => setUseYolo(e.target.checked)}
-                className="rounded border-[#E5E0D8] accent-[#F28C28]"
-              />
-              <span>Use YOLOv8 detector (slower on CPU)</span>
-            </label>
+            <div className="space-y-1.5">
+              <label className="flex items-center space-x-2 text-[11px] text-[#525252] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={useYolo}
+                  onChange={(e) => setUseYolo(e.target.checked)}
+                  className="rounded border-[#E5E0D8] accent-[#F28C28]"
+                />
+                <span>Use YOLOv8 detector</span>
+              </label>
+              {useYolo && (
+                <div className="space-y-1">
+                  <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#FAF7F2] border border-[#E5E0D8]">
+                    {([
+                      { id: 'yolov8n.pt', label: 'Fast (YOLOv8n)' },
+                      { id: 'yolov8s.pt', label: 'Accurate (YOLOv8s)' },
+                    ] as const).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setYoloModel(opt.id)}
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold transition ${
+                          yoloModel === opt.id
+                            ? 'bg-[#171717] text-[#F5F0E6]'
+                            : 'text-[#525252] hover:text-[#171717]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[10px] text-[#8C857A]">
+                    Better for small balls &amp; wide angles; slower on CPU.
+                  </p>
+                </div>
+              )}
+            </div>
 
             <div
               onDragOver={(e) => {
@@ -1190,9 +1226,33 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                       : ''}
                   </p>
                 </div>
-                <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-[#FAF7F2] border border-[#E5E0D8] text-[#525252]">
-                  Detector: {activeJob.detector_backend || 'auto'}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {useYolo && (
+                    <div className="inline-flex rounded-lg bg-[#FAF7F2] border border-[#E5E0D8] p-0.5">
+                      {([
+                        { id: 'yolov8n.pt', label: 'Fast (YOLOv8n)' },
+                        { id: 'yolov8s.pt', label: 'Accurate (YOLOv8s)' },
+                      ] as const).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setYoloModel(opt.id)}
+                          title="Better for small balls & wide angles; slower on CPU"
+                          className={`px-2 py-1 rounded-md text-[10px] font-bold transition ${
+                            yoloModel === opt.id
+                              ? 'bg-[#171717] text-[#F5F0E6]'
+                              : 'text-[#525252] hover:text-[#171717]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-[#FAF7F2] border border-[#E5E0D8] text-[#525252]">
+                    Detector: {activeJob.detector_backend || 'auto'}
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
@@ -1602,6 +1662,14 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                 <span className="px-2.5 py-1 rounded-full bg-white border border-[#E5E0D8] text-[#525252]">
                   Detector: {activeJob.detector_backend || 'auto'}
                 </span>
+                {activeJob.tracking_quality && (
+                  <span
+                    className="px-2.5 py-1 rounded-full bg-[#FEF3E8] border border-[#FCD8B3] text-[#C8640C] font-bold"
+                    title={`Zoom range: ${activeJob.tracking_quality.zoom_range?.[0]?.toFixed(2) ?? '1.00'}x–${activeJob.tracking_quality.zoom_range?.[1]?.toFixed(2) ?? '1.00'}x • Max shift: ${activeJob.tracking_quality.max_cumulative_shift_px ?? 0}px • Ball det/ROI/Kalman: ${activeJob.tracking_quality.ball_detected_frames}/${activeJob.tracking_quality.ball_roi_recovered_frames}/${activeJob.tracking_quality.ball_kalman_bridged_frames}`}
+                  >
+                    Pan/Zoom Stabilized • Ball {activeJob.tracking_quality.ball_coverage_pct.toFixed(0)}%
+                  </span>
+                )}
                 {activeJob.calibration && (
                   <span
                     className={`px-2.5 py-1 rounded-full border ${

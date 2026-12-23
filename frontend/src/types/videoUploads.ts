@@ -1,5 +1,17 @@
 import { GoalMistakeAnalysis, SequenceMeta, TrackingFrame } from './tactical';
 
+export type YoloModelOption = 'yolov8n.pt' | 'yolov8s.pt';
+
+export interface VideoTrackingQuality {
+  pan_zoom_frames_stabilized: number;
+  max_cumulative_shift_px: number;
+  zoom_range: [number, number];
+  ball_detected_frames: number;
+  ball_roi_recovered_frames: number;
+  ball_kalman_bridged_frames: number;
+  ball_coverage_pct: number;
+}
+
 export type VideoUploadStatus =
   | 'uploaded'
   | 'queued'
@@ -65,6 +77,8 @@ export interface VideoUploadJob {
   clip_window?: { start_time_s: number; end_time_s: number } | null;
   calibration: VideoCalibrationInfo | null;
   detector_backend: string | null;
+  yolo_model?: YoloModelOption | string | null;
+  tracking_quality?: VideoTrackingQuality | null;
   created_at: string;
   updated_at: string;
 }
@@ -79,11 +93,13 @@ export interface PreviewWindowPayload {
   end_time_s: number;
   preview_time_s?: number | null;
   use_yolo?: boolean;
+  yolo_model?: YoloModelOption;
 }
 
 export interface ScanMomentsPayload {
   home_cluster_id: 0 | 1 | number;
   use_yolo?: boolean;
+  yolo_model?: YoloModelOption;
 }
 
 export interface CandidateMoment {
@@ -115,6 +131,7 @@ export interface AnalyzeVideoPayload {
   calibration_points?: CalibrationPointsPayload | null;
   sample_fps?: number;
   use_yolo?: boolean;
+  yolo_model?: YoloModelOption;
   title?: string;
 }
 

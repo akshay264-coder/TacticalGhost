@@ -791,3 +791,96 @@ def test_demo_clip_endpoint_returns_ready_analyzed_job(tmp_path: Path, monkeypat
     # Second call reuses cached ready job instantaneously
     cached = routes_video_ingestion.create_or_load_demo_clip()
     assert cached["analysis_run_id"] == job["analysis_run_id"]
+
+
+# ---------------------------------------------------------------------------
+# 10. Phase 10B Tests: 4-DoF Pan/Zoom Warp, Kalman Ball ROI & YOLOv8s Allowlist
+# ---------------------------------------------------------------------------
+
+def test_camera_motion_compensator_4dof_pan_and_zoom_warp():
+    from app.modules.video_ingestion.homography import CameraMotionCompensator, PitchHomographyCalibrator
+
+    h, w = 360, 640
+    base = np.full((h, w, 3), (45, 130, 55), dtype=np.uint8)
+    rng = np.random.default_rng(7)
+    for _ in range(90):
+        cx, cy = int(rng.integers(30, w - 30)), int(rng.integers(30, h - 30))
+        cv2.circle(base, (cx, cy), 4, (235, 235, 235), -1)
+
+    # Apply synthetic zoom (1.05x) around center + translation (+10, -4)
+    center = (w / 2.0, h / 2.0)
+    M_zoom = cv2.getRotationMatrix2D(center, 0.0, 1.05)
+    M_zoom[0, 2] += 10.0
+    M_zoom[1, 2] -= 4.0
+    warped = cv2.warpAffine(base, M_zoom, (w, h), borderValue=(45, 130, 55))
+
+    cal = PitchHomographyCalibrator()
+    cal.fit([[0, 0], [w, 0], [w, h], [0, h]])
+
+    comp = CameraMotionCompensator(max_shift_ratio=0.35)
+    comp.update(base)
+    dx, dy = comp.update(warped)
+    assert 6.0 <= dx <= 14.0
+    assert -8.0 <= dy <= 0.0
+    assert 0.90 <= comp.cum_scale <= 1.02  # inverse zoom ~= 1/1.05 (~0.952)
+
+    # Confirm warped homography maps a landmark moved by M_zoom back close to its anchor pitch coord
+    anchor_pt = np.array([200.0, 140.0])
+    moved_pt = (M_zoom @ np.array([anchor_pt[0], anchor_pt[1], 1.0]))
+    base_xy = cal.project_point(anchor_pt[0], anchor_pt[1])
+    warped_xy = comp.project_point(cal.H, float(moved_pt[0]), float(moved_pt[1]))
+    assert abs(warped_xy[0] - base_xy[0]) < 2.0
+    assert abs(warped_xy[1] - base_xy[1]) < 2.0
+
+    # Reset clears M_cum to identity cleanly
+    comp.reset()
+    assert np.allclose(comp.M_cum, np.eye(3))
+    assert comp.cum_scale == 1.0
+
+
+def test_detect_ball_in_kalman_roi_recovers_small_white_ball():
+    from app.modules.video_ingestion.tracker_pipeline import detect_ball_in_kalman_roi
+
+    h, w = 360, 640
+    frame = np.full((h, w, 3), (45, 135, 55), dtype=np.uint8)
+    # Draw small bright circular white ball at (310, 190)
+    cv2.circle(frame, (310, 190), 5, (250, 250, 250), -1)
+    # Draw unrelated bright circle far outside ROI at (80, 80)
+    cv2.circle(frame, (80, 80), 5, (250, 250, 250), -1)
+    # Draw a white player box near predicted ROI to confirm player exclusion
+    player_box = [270, 160, 295, 220]
+    cv2.rectangle(frame, (270, 160), (295, 220), (245, 245, 245), -1)
+
+    recovered = detect_ball_in_kalman_roi(
+        frame, predicted_px=(305.0, 188.0), radius_px=48, exclude_boxes=[player_box]
+    )
+    assert recovered is not None
+    rx = (recovered[0] + recovered[2]) / 2.0
+    ry = (recovered[1] + recovered[3]) / 2.0
+    assert abs(rx - 310.0) <= 4.0
+    assert abs(ry - 190.0) <= 4.0
+
+    # Empty ROI far from ball returns None
+    assert detect_ball_in_kalman_roi(frame, predicted_px=(520.0, 280.0), radius_px=40) is None
+
+
+def test_yolo_model_allowlist_validation(tmp_path: Path, monkeypatch):
+    from app.modules.video_ingestion.tracker_pipeline import validate_yolo_model
+
+    assert validate_yolo_model("yolov8n.pt") == "yolov8n.pt"
+    assert validate_yolo_model("yolov8s.pt") == "yolov8s.pt"
+    with pytest.raises(ValueError):
+        validate_yolo_model("../evil.pt")
+
+    store = VideoUploadStore(base_dir=str(tmp_path))
+    monkeypatch.setattr(routes_video_ingestion, "default_video_store", store)
+    bad_upload = UploadFile(filename="clip.mp4", file=io.BytesIO(b"fake"))
+    with pytest.raises(HTTPException) as exc:
+        routes_video_ingestion.upload_video_clip(
+            file=bad_upload, title=None, use_yolo=True, yolo_model="../evil.pt"
+        )
+    assert exc.value.status_code == 400
+
+    # Request models accept yolov8s.pt cleanly
+    req = routes_video_ingestion.AnalyzeVideoRequest(yolo_model="yolov8s.pt")
+    assert req.yolo_model == "yolov8s.pt"

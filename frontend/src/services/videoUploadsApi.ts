@@ -4,6 +4,7 @@ import {
   ScanMomentsPayload,
   ScanMomentsResponse,
   VideoUploadJob,
+  YoloModelOption,
 } from '../types/videoUploads';
 
 const BASE_URL = '/api/video-uploads';
@@ -18,7 +19,7 @@ export function getVideoSourceUrl(jobId: string): string {
 
 export async function uploadVideoClip(
   file: File,
-  options?: { title?: string; useYolo?: boolean }
+  options?: { title?: string; useYolo?: boolean; yoloModel?: YoloModelOption }
 ): Promise<VideoUploadJob> {
   const form = new FormData();
   form.append('file', file);
@@ -27,6 +28,9 @@ export async function uploadVideoClip(
   }
   if (options?.useYolo !== undefined) {
     form.append('use_yolo', String(options.useYolo));
+  }
+  if (options?.yoloModel) {
+    form.append('yolo_model', options.yoloModel);
   }
 
   const res = await fetch(`${BASE_URL}/upload`, {

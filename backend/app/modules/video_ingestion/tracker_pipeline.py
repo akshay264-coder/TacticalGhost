@@ -213,15 +213,107 @@ def _detect_with_opencv_chromatic(frame_bgr: np.ndarray) -> Tuple[List[List[floa
     return player_boxes, ball_box
 
 
+ALLOWED_YOLO_MODELS = frozenset({"yolov8n.pt", "yolov8s.pt"})
+
+
+def validate_yolo_model(model_name: Optional[str]) -> str:
+    """Strictly allowlists YOLO weight filenames to prevent arbitrary path loading."""
+    name = (model_name or "yolov8n.pt").strip()
+    if name not in ALLOWED_YOLO_MODELS:
+        raise ValueError(
+            f"Unsupported yolo_model {name!r}. Allowed: {sorted(ALLOWED_YOLO_MODELS)}"
+        )
+    return name
+
+
+def detect_ball_in_kalman_roi(
+    frame_bgr: np.ndarray,
+    predicted_px: Tuple[float, float],
+    radius_px: int = 48,
+    exclude_boxes: Optional[Sequence[Sequence[float]]] = None,
+) -> Optional[List[float]]:
+    """
+    Lightweight wide-angle ball recovery fallback (Phase 10B).
+    Searches a small ROI around a Kalman-predicted pixel coordinate for a bright,
+    compact circular contour on green turf (masking out detected player boxes).
+    """
+    if frame_bgr is None or frame_bgr.size == 0:
+        return None
+    h_img, w_img = frame_bgr.shape[:2]
+    px, py = float(predicted_px[0]), float(predicted_px[1])
+    if np.isnan(px) or np.isnan(py):
+        return None
+    r = int(max(12, radius_px))
+    x1 = max(0, int(round(px - r)))
+    y1 = max(0, int(round(py - r)))
+    x2 = min(w_img, int(round(px + r)))
+    y2 = min(h_img, int(round(py + r)))
+    if x2 - x1 < 8 or y2 - y1 < 8:
+        return None
+
+    roi = frame_bgr[y1:y2, x1:x2]
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    # High-brightness low-saturation white/light-yellow ball mask
+    bright_mask = cv2.inRange(
+        hsv,
+        np.array([0, 0, 195], dtype=np.uint8),
+        np.array([180, 95, 255], dtype=np.uint8),
+    )
+    # Mask out player boxes so socks/shirts aren't mistaken for the ball
+    if exclude_boxes:
+        for box in exclude_boxes:
+            if len(box) < 4:
+                continue
+            bx1 = max(0, int(round(float(box[0]) - x1)))
+            by1 = max(0, int(round(float(box[1]) - y1)))
+            bx2 = min(x2 - x1, int(round(float(box[2]) - x1)))
+            by2 = min(y2 - y1, int(round(float(box[3]) - y1)))
+            if bx2 > bx1 and by2 > by1:
+                bright_mask[by1:by2, bx1:bx2] = 0
+
+    cnts, _ = cv2.findContours(bright_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    best: Optional[Tuple[float, List[float]]] = None
+    for c in cnts:
+        area = cv2.contourArea(c)
+        if area < 8 or area > 380:
+            continue
+        perim = cv2.arcLength(c, True)
+        if perim <= 0:
+            continue
+        circ = 4.0 * np.pi * area / (perim * perim)
+        if circ < 0.55:
+            continue
+        rx, ry, bw, bh = cv2.boundingRect(c)
+        aspect = bh / max(float(bw), 1.0)
+        if not (0.55 <= aspect <= 1.75):
+            continue
+        # Score combines circularity & proximity to Kalman prediction
+        cx = x1 + rx + bw / 2.0
+        cy = y1 + ry + bh / 2.0
+        dist = float(np.hypot(cx - px, cy - py))
+        if dist > r * 1.1:
+            continue
+        score = circ - 0.008 * dist
+        if best is None or score > best[0]:
+            best = (score, [float(x1 + rx), float(y1 + ry), float(x1 + rx + bw), float(y1 + ry + bh)])
+
+    return best[1] if best else None
+
+
 def _build_yolo_detector(model_name: str = "yolov8n.pt") -> Tuple[Optional[DetectorFn], str]:
-    """Lazy-loads Ultralytics YOLO detector; returns (None, reason) if unavailable."""
+    """
+    Lazy-loads allowlisted Ultralytics YOLO detector (`yolov8n.pt` or `yolov8s.pt`).
+    Uses lower base conf=0.12 so small wide-angle balls (class 32) survive,
+    while gating person detections (class 0) at conf >= 0.25.
+    """
+    safe_name = validate_yolo_model(model_name)
     try:
         from ultralytics import YOLO  # type: ignore
 
-        model = YOLO(model_name)
+        model = YOLO(safe_name)
 
         def _detect(frame_bgr: np.ndarray) -> Tuple[List[List[float]], Optional[List[float]]]:
-            results = model.predict(frame_bgr, classes=[0, 32], conf=0.25, verbose=False)
+            results = model.predict(frame_bgr, classes=[0, 32], conf=0.12, verbose=False)
             players: List[List[float]] = []
             best_ball: Optional[Tuple[float, List[float]]] = None
             if not results:
@@ -233,31 +325,32 @@ def _build_yolo_detector(model_name: str = "yolov8n.pt") -> Tuple[Optional[Detec
                 cls_id = int(box.cls[0].item())
                 conf = float(box.conf[0].item())
                 xyxy = [float(v) for v in box.xyxy[0].tolist()]
-                if cls_id == 0:  # person
+                if cls_id == 0 and conf >= 0.25:  # person gated at 0.25
                     players.append(xyxy)
-                elif cls_id == 32:  # sports ball
+                elif cls_id == 32 and conf >= 0.12:  # small/blurred sports ball down to 0.12
                     if best_ball is None or conf > best_ball[0]:
                         best_ball = (conf, xyxy)
             players = filter_non_turf_boxes(frame_bgr, players)
             return players, (best_ball[1] if best_ball else None)
 
-        return _detect, f"ultralytics:{model_name}"
+        return _detect, f"ultralytics:{safe_name}"
     except Exception as exc:
         logger.warning("YOLO detector unavailable (%s); falling back to OpenCV chromatic detector.", exc)
-        return None, f"opencv_chromatic_fallback"
+        return None, "opencv_chromatic_fallback"
 
 
 def detect_players_in_frame(
     frame_bgr: np.ndarray,
     use_yolo: bool = True,
     detector_fn: Optional[DetectorFn] = None,
+    yolo_model: str = "yolov8n.pt",
 ) -> Tuple[List[List[float]], Optional[List[float]], str]:
     """Runs player & ball detection on a single BGR frame."""
     if detector_fn is not None:
         players, ball = detector_fn(frame_bgr)
         return players, ball, "custom"
     if use_yolo:
-        yolo_fn, backend_name = _build_yolo_detector()
+        yolo_fn, backend_name = _build_yolo_detector(model_name=yolo_model)
         if yolo_fn is not None:
             players, ball = yolo_fn(frame_bgr)
             return players, ball, backend_name
@@ -270,6 +363,7 @@ def extract_video_metadata_and_preview(
     preview_path: str,
     use_yolo: bool = True,
     detector_fn: Optional[DetectorFn] = None,
+    yolo_model: str = "yolov8n.pt",
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]], str]:
     """
     Reads container metadata, picks a representative frame, saves `preview.jpg`,
@@ -302,7 +396,7 @@ def extract_video_metadata_and_preview(
 
         active_detector = detector_fn
         if active_detector is None and use_yolo:
-            yolo_fn, backend_name = _build_yolo_detector()
+            yolo_fn, backend_name = _build_yolo_detector(model_name=yolo_model)
             if yolo_fn is not None:
                 active_detector = yolo_fn
                 backend_used = backend_name
@@ -350,6 +444,7 @@ def refresh_preview_window(
     preview_time_s: Optional[float] = None,
     use_yolo: bool = True,
     detector_fn: Optional[DetectorFn] = None,
+    yolo_model: str = "yolov8n.pt",
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]], str, Dict[str, float]]:
     """
     Seeks to `preview_time_s` (or midpoint of [start_time_s, end_time_s]), overwrites
@@ -386,7 +481,7 @@ def refresh_preview_window(
         if width == 0 or height == 0:
             height, width = frame.shape[:2]
 
-        boxes, _, backend_used = detect_players_in_frame(frame, use_yolo=use_yolo, detector_fn=detector_fn)
+        boxes, _, backend_used = detect_players_in_frame(frame, use_yolo=use_yolo, detector_fn=detector_fn, yolo_model=yolo_model)
         cv2.imwrite(preview_path, frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
         clusters = cluster_jersey_colors(frame, boxes, n_clusters=2)
     finally:
@@ -417,7 +512,7 @@ class BallKalmanTracker:
     def __init__(
         self,
         fps: float = 10.0,
-        max_dropout_frames: int = 12,
+        max_dropout_frames: int = 15,
         process_noise: float = 1.2,
         measurement_noise: float = 0.4,
     ):
@@ -497,6 +592,14 @@ class BallKalmanTracker:
         vx = float(pred[2, 0])
         vy = float(pred[3, 0])
         return round(px, 2), round(py, 2), round(vx, 2), round(vy, 2), True
+
+    def update(
+        self,
+        measured_x: Optional[float],
+        measured_y: Optional[float],
+    ) -> Tuple[Optional[float], Optional[float], float, float, bool]:
+        """Alias for `step(...)` for clarity when feeding ROI-recovered detections."""
+        return self.step(measured_x, measured_y)
 
 
 class _SimpleTrackAssociation:
@@ -587,6 +690,7 @@ def scan_team_defending_moments(
     min_segment_s: float = 4.0,
     use_yolo: bool = True,
     detector_fn: Optional[DetectorFn] = None,
+    yolo_model: str = "yolov8n.pt",
 ) -> List[Dict[str, Any]]:
     """
     Scans a multi-minute clip at low fps (default 0.5 fps = every 2s), splits
@@ -605,7 +709,7 @@ def scan_team_defending_moments(
 
     active_detector = detector_fn
     if active_detector is None and use_yolo:
-        yolo_fn, _ = _build_yolo_detector()
+        yolo_fn, _ = _build_yolo_detector(model_name=yolo_model)
         if yolo_fn is not None:
             active_detector = yolo_fn
 
@@ -808,6 +912,7 @@ class VideoTrackerPipeline:
         analysis_run_id: Optional[str] = None,
         home_lab_center: Optional[Sequence[float]] = None,
         away_lab_center: Optional[Sequence[float]] = None,
+        yolo_model: str = "yolov8n.pt",
     ) -> Dict[str, Any]:
         """Executes the full Phase 2A pipeline for an uploaded job."""
         status = self.store.get_status(job_id)
@@ -870,7 +975,7 @@ class VideoTrackerPipeline:
             active_detector = detector_fn
             backend_name = "custom" if detector_fn is not None else "opencv_chromatic"
             if active_detector is None and use_yolo:
-                yolo_fn, yname = _build_yolo_detector()
+                yolo_fn, yname = _build_yolo_detector(model_name=yolo_model)
                 if yolo_fn is not None:
                     active_detector = yolo_fn
                     backend_name = yname
@@ -882,6 +987,10 @@ class VideoTrackerPipeline:
                 max_missed=max(4, int(effective_fps * 0.8)),
             )
             pan_comp = CameraMotionCompensator(max_shift_ratio=0.35)
+            # Lightweight pixel-space ball Kalman tracker for ROI recovery during frame loop
+            px_ball_kf = BallKalmanTracker(fps=effective_fps, max_dropout_frames=15)
+            ball_detected_frames = 0
+            ball_roi_recovered_frames = 0
 
             raw_frames: List[Dict[str, Any]] = []
             track_torso_features: Dict[int, List[np.ndarray]] = {}
@@ -904,6 +1013,7 @@ class VideoTrackerPipeline:
                         if is_scene_cut(prev_hist, curr_hist, threshold=SCENE_CUT_CORREL_THRESHOLD):
                             current_shot_id += 1
                             pan_comp.reset()
+                            px_ball_kf.reset()
                             # Reset tracker on camera cut so IDs don't jump across angles
                             tracker = _SimpleTrackAssociation(
                                 max_distance_px=max(60.0, width * 0.08),
@@ -914,6 +1024,31 @@ class VideoTrackerPipeline:
                         player_boxes, ball_box, _ = detect_players_in_frame(
                             frame, use_yolo=False, detector_fn=active_detector
                         )
+                        ball_source = "none"
+                        if ball_box is not None:
+                            ball_detected_frames += 1
+                            ball_source = "detector"
+                            bu_m = (float(ball_box[0]) + float(ball_box[2])) / 2.0
+                            bv_m = (float(ball_box[1]) + float(ball_box[3])) / 2.0
+                            px_ball_kf.update(bu_m, bv_m)
+                        else:
+                            # Attempt Kalman-gated ROI ball recovery when detector misses a small blurred ball
+                            p_x, p_y, _, _, p_interp = px_ball_kf.step(None, None)
+                            if p_interp and p_x is not None and p_y is not None:
+                                recovered = detect_ball_in_kalman_roi(
+                                    frame,
+                                    predicted_px=(p_x, p_y),
+                                    radius_px=48,
+                                    exclude_boxes=player_boxes,
+                                )
+                                if recovered is not None:
+                                    ball_box = recovered
+                                    ball_roi_recovered_frames += 1
+                                    ball_source = "roi_recovered"
+                                    rbu = (float(recovered[0]) + float(recovered[2])) / 2.0
+                                    rbv = (float(recovered[1]) + float(recovered[3])) / 2.0
+                                    px_ball_kf.update(rbu, rbv)
+
                         cum_dx, cum_dy = pan_comp.update(frame, exclude_boxes=player_boxes)
                         tracked = tracker.update(player_boxes)
 
@@ -931,8 +1066,10 @@ class VideoTrackerPipeline:
                                 "time_s": round(frame_idx / native_fps, 3),
                                 "shot_id": current_shot_id,
                                 "pan_offset": (cum_dx, cum_dy),
+                                "M_cum": pan_comp.M_cum.copy(),
                                 "tracks": frame_tracks,
                                 "ball_box": ball_box,
+                                "ball_source": ball_source,
                             }
                         )
 
@@ -1027,11 +1164,14 @@ class VideoTrackerPipeline:
             else:
                 cal_info = calibrator.fit_default_trapezoid(width=width, height=height)
 
-            # Project player positions into metric pitch space with pan compensation & ball Kalman filter
+            # Project player positions into metric pitch space with 4-DoF warped homography & ball Kalman filter
             player_series: Dict[str, List[Tuple[int, float, float]]] = {}
-            ball_kalman = BallKalmanTracker(fps=effective_fps, max_dropout_frames=12)
+            ball_kalman = BallKalmanTracker(fps=effective_fps, max_dropout_frames=15)
             prev_shot_for_ball: Optional[int] = None
+            ball_kalman_bridged_frames = 0
+            ball_observed_total = 0
             projected_frames_raw: List[Dict[str, Any]] = []
+            base_H = calibrator.H if calibrator.H is not None else np.eye(3, dtype=np.float64)
 
             for rf in raw_frames:
                 f_idx = rf["frame"]
@@ -1039,7 +1179,16 @@ class VideoTrackerPipeline:
                 if prev_shot_for_ball is not None and shot_id != prev_shot_for_ball:
                     ball_kalman.reset()
                 prev_shot_for_ball = shot_id
-                pan_dx, pan_dy = rf.get("pan_offset", (0.0, 0.0))
+                M_cum = rf.get("M_cum")
+                warped_H = (np.asarray(base_H, dtype=np.float64) @ np.asarray(M_cum, dtype=np.float64)) if M_cum is not None else base_H
+
+                def _proj_warped(u: float, v: float) -> Tuple[float, float]:
+                    pt = np.array([[[float(u), float(v)]]], dtype=np.float32)
+                    out = cv2.perspectiveTransform(pt, warped_H).reshape(2)
+                    return (
+                        round(float(np.clip(out[0], 0.0, PITCH_DIMS.length)), 2),
+                        round(float(np.clip(out[1], 0.0, PITCH_DIMS.width)), 2),
+                    )
 
                 pixel_boxes: Dict[str, List[float]] = {}
                 pixel_boxes_norm: Dict[str, List[float]] = {}
@@ -1050,9 +1199,7 @@ class VideoTrackerPipeline:
                     if not meta:
                         continue
                     pid = meta["player_id"]
-                    u_comp = ((float(box[0]) + float(box[2])) / 2.0) - float(pan_dx)
-                    v_comp = float(box[3]) - float(pan_dy)
-                    px, py = calibrator.project_point(u_comp, v_comp, clamp=True)
+                    px, py = _proj_warped((float(box[0]) + float(box[2])) / 2.0, float(box[3]))
                     pos_by_player[pid] = (px, py)
                     player_series.setdefault(pid, []).append((f_idx, px, py))
                     pixel_boxes[pid] = [round(float(v), 1) for v in box]
@@ -1066,10 +1213,12 @@ class VideoTrackerPipeline:
                 raw_bx, raw_by = None, None
                 if rf["ball_box"] is not None:
                     bb = rf["ball_box"]
-                    bu_comp = ((float(bb[0]) + float(bb[2])) / 2.0) - float(pan_dx)
-                    bv_comp = ((float(bb[1]) + float(bb[3])) / 2.0) - float(pan_dy)
-                    raw_bx, raw_by = calibrator.project_point(bu_comp, bv_comp, clamp=True)
+                    raw_bx, raw_by = _proj_warped((float(bb[0]) + float(bb[2])) / 2.0, (float(bb[1]) + float(bb[3])) / 2.0)
                 kbx, kby, kbvx, kbvy, b_interp = ball_kalman.step(raw_bx, raw_by)
+                if kbx is not None and kby is not None:
+                    ball_observed_total += 1
+                    if b_interp:
+                        ball_kalman_bridged_frames += 1
 
                 projected_frames_raw.append(
                     {
@@ -1249,6 +1398,14 @@ class VideoTrackerPipeline:
                 return latest_status
             self.store.save_mistakes(job_id, mistakes_payload)
 
+            tracking_quality = {
+                **pan_comp.get_quality_metrics(),
+                "ball_detected_frames": int(ball_detected_frames),
+                "ball_roi_recovered_frames": int(ball_roi_recovered_frames),
+                "ball_kalman_bridged_frames": int(ball_kalman_bridged_frames),
+                "ball_coverage_pct": round(100.0 * ball_observed_total / max(len(frames_out), 1), 1),
+            }
+
             final_status = self.store.update_status(
                 job_id,
                 status="ready",
@@ -1257,6 +1414,8 @@ class VideoTrackerPipeline:
                 analysis_run_id=active_run_id,
                 home_lab_center=resolved_home_lab,
                 away_lab_center=resolved_away_lab,
+                yolo_model=yolo_model,
+                tracking_quality=tracking_quality,
                 video_meta={
                     **(status.get("video_meta") or {}),
                     "width": width,

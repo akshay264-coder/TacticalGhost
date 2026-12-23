@@ -22,6 +22,7 @@ from app.modules.video_ingestion.tracker_pipeline import (
     refresh_preview_window,
     resolve_clip_window,
     scan_team_defending_moments,
+    validate_yolo_model,
 )
 from app.modules.video_ingestion.video_store import default_video_store
 
@@ -41,11 +42,13 @@ class PreviewWindowRequest(BaseModel):
     end_time_s: float = Field(..., gt=0.0)
     preview_time_s: Optional[float] = Field(None, ge=0.0)
     use_yolo: bool = True
+    yolo_model: str = "yolov8n.pt"
 
 
 class ScanMomentsRequest(BaseModel):
     home_cluster_id: int = Field(0, ge=0, le=1)
     use_yolo: bool = True
+    yolo_model: str = "yolov8n.pt"
 
 
 class AnalyzeVideoRequest(BaseModel):
@@ -58,6 +61,7 @@ class AnalyzeVideoRequest(BaseModel):
     calibration_points: Optional[CalibrationPointsPayload] = None
     sample_fps: float = Field(10.0, gt=0.5, le=60.0)
     use_yolo: bool = True
+    yolo_model: str = "yolov8n.pt"
     title: Optional[str] = None
 
 
@@ -66,11 +70,18 @@ def upload_video_clip(
     file: UploadFile = File(...),
     title: Optional[str] = Form(None),
     use_yolo: bool = Form(True),
+    yolo_model: str = Form("yolov8n.pt"),
 ):
     """
     Uploads a football video clip (.mp4 / .mov), saves preview.jpg,
     extracts metadata, and auto-detects 2 jersey colour clusters (K-Means in Lab space).
     """
+    try:
+        raw_yolo = yolo_model if isinstance(yolo_model, str) else getattr(yolo_model, "default", "yolov8n.pt")
+        safe_yolo_model = validate_yolo_model(raw_yolo)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     filename = file.filename or "upload.mp4"
     ext = Path(filename).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
@@ -92,6 +103,7 @@ def upload_video_clip(
             source_path=str(source_path),
             preview_path=str(preview_path),
             use_yolo=use_yolo,
+            yolo_model=safe_yolo_model,
         )
         updated = default_video_store.update_status(
             job_id,
@@ -99,6 +111,7 @@ def upload_video_clip(
             progress_pct=0.0,
             video_meta=video_meta,
             clusters=clusters,
+            yolo_model=safe_yolo_model,
             detector_backend=detector_backend,
         )
         return updated
@@ -159,6 +172,7 @@ def refresh_video_preview_window(job_id: str, req: PreviewWindowRequest):
         raise HTTPException(status_code=400, detail=f"Source video missing for job {job_id}")
 
     try:
+        safe_yolo_model = validate_yolo_model(req.yolo_model)
         video_meta, clusters, detector_backend, clip_window = refresh_preview_window(
             source_path=str(source_path),
             preview_path=str(default_video_store.preview_path(job_id)),
@@ -166,6 +180,7 @@ def refresh_video_preview_window(job_id: str, req: PreviewWindowRequest):
             end_time_s=req.end_time_s,
             preview_time_s=req.preview_time_s,
             use_yolo=req.use_yolo,
+            yolo_model=safe_yolo_model,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -174,6 +189,7 @@ def refresh_video_preview_window(job_id: str, req: PreviewWindowRequest):
         job_id,
         video_meta=video_meta,
         clusters=clusters,
+        yolo_model=safe_yolo_model,
         detector_backend=detector_backend,
         clip_window=clip_window,
     )
@@ -202,6 +218,11 @@ def scan_video_defending_moments(job_id: str, req: ScanMomentsRequest):
             detail="Two jersey colour clusters are required before scanning moments. Run Detect Teams first.",
         )
 
+    try:
+        safe_yolo_model = validate_yolo_model(req.yolo_model)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     moments = scan_team_defending_moments(
         source_path=str(source_path),
         home_lab_center=home_lab,
@@ -210,6 +231,7 @@ def scan_video_defending_moments(job_id: str, req: ScanMomentsRequest):
         sample_fps=0.5,
         max_moments=6,
         use_yolo=req.use_yolo,
+        yolo_model=safe_yolo_model,
     )
     return {
         "job_id": job_id,
@@ -238,9 +260,10 @@ def analyze_video_upload_job(
     if not default_video_store.source_path(job_id).exists():
         raise HTTPException(status_code=400, detail=f"Source video missing for job {job_id}")
 
-    # Validate clip window upfront (max 45s)
+    # Validate clip window & yolo_model allowlist upfront
     duration_s = float((status.get("video_meta") or {}).get("duration_s") or 0.0)
     try:
+        safe_yolo_model = validate_yolo_model(req.yolo_model)
         win_start, win_end = resolve_clip_window(duration_s, req.start_time_s, req.end_time_s)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -265,6 +288,7 @@ def analyze_video_upload_job(
         "defending_team": req.defending_team,
         "home_defending_side": req.home_defending_side,
         "goal_timestamp_s": req.goal_timestamp_s,
+        "yolo_model": safe_yolo_model,
         "clip_window": {"start_time_s": win_start, "end_time_s": win_end},
     }
     if req.title:
@@ -284,6 +308,7 @@ def analyze_video_upload_job(
         calibration_points=cal_dict,
         sample_fps=req.sample_fps,
         use_yolo=req.use_yolo,
+        yolo_model=safe_yolo_model,
         analysis_run_id=analysis_run_id,
         home_lab_center=home_lab,
         away_lab_center=away_lab,
