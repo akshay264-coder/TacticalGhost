@@ -253,3 +253,8 @@ backend/data/reports/*.json
 backend/data/reports/*.pdf
 backend/data/reports/*.html
 backend/data/reports/*.json
+
+*.pt
+backend/data/reports/*.pdf
+backend/data/reports/*.html
+backend/data/reports/*.json

@@ -105,25 +105,37 @@ def load_metrica_tracking_slice(
         mask = (full_df["Frame"] >= start_frame) & (full_df["Frame"] <= end_frame)
         slice_df = full_df[mask].copy().reset_index(drop=True)
 
-    # Convert coordinates to metric meters [0, 105] x [0, 68]
+    # Convert coordinates to metric meters [0, 105] x [0, 68] without DataFrame fragmentation
+    new_cols: Dict[str, Any] = {}
     for entity_id, (col_x, col_y) in player_map.items():
         if col_x in slice_df.columns and col_y in slice_df.columns:
-            slice_df[col_x] = pd.to_numeric(slice_df[col_x], errors="coerce")
-            slice_df[col_y] = pd.to_numeric(slice_df[col_y], errors="coerce")
-            xm, ym = metrica_to_metric(slice_df[col_x].values, slice_df[col_y].values)
-            slice_df[f"{col_x}_m"] = xm
-            slice_df[f"{col_y}_m"] = ym
+            num_x = pd.to_numeric(slice_df[col_x], errors="coerce")
+            num_y = pd.to_numeric(slice_df[col_y], errors="coerce")
+            new_cols[col_x] = num_x
+            new_cols[col_y] = num_y
+            xm, ym = metrica_to_metric(num_x.values, num_y.values)
+            new_cols[f"{col_x}_m"] = xm
+            new_cols[f"{col_y}_m"] = ym
 
             if not np.all(np.isnan(xm)):
                 x_clean = pd.Series(xm).ffill().bfill().values
                 y_clean = pd.Series(ym).ffill().bfill().values
                 vx, vy, spd, ax, ay, acc = compute_kinematics(x_clean, y_clean, fps=fps)
-                slice_df[f"{entity_id}_vx"] = vx
-                slice_df[f"{entity_id}_vy"] = vy
-                slice_df[f"{entity_id}_speed"] = spd
-                slice_df[f"{entity_id}_ax"] = ax
-                slice_df[f"{entity_id}_ay"] = ay
-                slice_df[f"{entity_id}_accel"] = acc
+                new_cols[f"{entity_id}_vx"] = vx
+                new_cols[f"{entity_id}_vy"] = vy
+                new_cols[f"{entity_id}_speed"] = spd
+                new_cols[f"{entity_id}_ax"] = ax
+                new_cols[f"{entity_id}_ay"] = ay
+                new_cols[f"{entity_id}_accel"] = acc
+
+    if new_cols:
+        # Update existing numeric raw cols in-place via assign/drop to avoid duplicate column names
+        replace_cols = [c for c in new_cols.keys() if c in slice_df.columns]
+        extra_cols = {k: v for k, v in new_cols.items() if k not in slice_df.columns}
+        if replace_cols:
+            slice_df = slice_df.assign(**{k: new_cols[k] for k in replace_cols})
+        if extra_cols:
+            slice_df = pd.concat([slice_df, pd.DataFrame(extra_cols, index=slice_df.index)], axis=1)
 
     return slice_df, player_map
 

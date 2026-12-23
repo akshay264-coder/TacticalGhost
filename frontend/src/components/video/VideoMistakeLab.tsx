@@ -16,6 +16,7 @@ import {
   Search,
   ChevronDown,
   Plus,
+  Sparkles,
 } from 'lucide-react';
 import {
   GoalMistakeAnalysis,
@@ -31,6 +32,7 @@ import {
   getVideoPreviewUrl,
   getVideoSourceUrl,
   listVideoJobs,
+  loadDemoClip,
   refreshPreviewWindow,
   scanVideoMoments,
   uploadVideoClip,
@@ -164,6 +166,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
   // Upload state
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [uploading, setUploading] = useState<boolean>(false);
+  const [loadingDemo, setLoadingDemo] = useState<boolean>(false);
   const [uploadTitle, setUploadTitle] = useState<string>('');
   const [useYolo, setUseYolo] = useState<boolean>(true);
   const [globalError, setGlobalError] = useState<string | null>(null);
@@ -370,6 +373,21 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
       setGlobalError(err instanceof Error ? err.message : 'Upload failed.');
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleLoadDemoClip = async () => {
+    if (loadingDemo) return;
+    setGlobalError(null);
+    setLoadingDemo(true);
+    try {
+      const demoJob = await loadDemoClip();
+      setJobs((prev) => [demoJob, ...prev.filter((j) => j.job_id !== demoJob.job_id)]);
+      selectJob(demoJob, false);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Failed to load built-in demo clip.');
+    } finally {
+      setLoadingDemo(false);
     }
   };
 
@@ -954,6 +972,25 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              disabled={loadingDemo}
+              onClick={handleLoadDemoClip}
+              className="w-full inline-flex items-center justify-center space-x-2 px-3 py-2.5 rounded-xl bg-[#171717] hover:bg-[#2a2a2a] disabled:opacity-60 text-[#F5F0E6] text-xs font-extrabold shadow-sm transition"
+            >
+              {loadingDemo ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 text-[#F28C28] animate-spin" />
+                  <span>Preparing Demo Clip...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5 text-[#F28C28]" />
+                  <span>Try Built-In Demo Clip</span>
+                </>
+              )}
+            </button>
           </div>
 
           {/* Saved Jobs List */}
@@ -1042,6 +1079,26 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
               <p className="text-xs text-[#525252] max-w-md mx-auto leading-relaxed">
                 Upload an `.mp4` or `.mov` clip on the left (or load a saved clip). TacticalGhost will auto-detect the two jersey colours so you can pick your Home Team and inspect conceded-goal mistakes with counterfactual Ghost Defender fixes.
               </p>
+              <div className="pt-2">
+                <button
+                  type="button"
+                  disabled={loadingDemo}
+                  onClick={handleLoadDemoClip}
+                  className="inline-flex items-center space-x-2 px-5 py-2.5 rounded-xl bg-[#171717] hover:bg-[#2a2a2a] disabled:opacity-60 text-[#F5F0E6] text-xs font-extrabold shadow-sm transition"
+                >
+                  {loadingDemo ? (
+                    <>
+                      <Loader2 className="w-4 h-4 text-[#F28C28] animate-spin" />
+                      <span>Preparing Demo Clip...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4 text-[#F28C28]" />
+                      <span>Try Built-In Demo Clip</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           )}
 

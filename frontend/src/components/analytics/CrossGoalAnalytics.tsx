@@ -9,15 +9,19 @@ import {
   TrendingUp,
   ShieldCheck,
   Database,
+  ChevronDown,
+  Activity,
 } from 'lucide-react';
 import {
   CrossGoalSourceFilter,
   CrossGoalSummary,
   CrossGoalTeamFilter,
   GoalLedgerRow,
+  XgModelValidationReport,
 } from '../../types/crossGoal';
 import {
   fetchCrossGoalSummary,
+  fetchXgModelValidation,
   getCrossGoalCsvExportUrl,
   syncCrossGoalClips,
 } from '../../services/crossGoalApi';
@@ -45,6 +49,25 @@ export const CrossGoalAnalytics: React.FC<CrossGoalAnalyticsProps> = ({
   const [syncing, setSyncing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [validationOpen, setValidationOpen] = useState<boolean>(false);
+  const [validationReport, setValidationReport] = useState<XgModelValidationReport | null>(null);
+  const [validationLoading, setValidationLoading] = useState<boolean>(false);
+
+  const toggleValidationCard = async () => {
+    const next = !validationOpen;
+    setValidationOpen(next);
+    if (next && !validationReport && !validationLoading) {
+      setValidationLoading(true);
+      try {
+        const rep = await fetchXgModelValidation();
+        setValidationReport(rep);
+      } catch (err) {
+        console.error('Failed to fetch xG model validation:', err);
+      } finally {
+        setValidationLoading(false);
+      }
+    }
+  };
 
   const loadSummary = useCallback(async () => {
     setLoading(true);
@@ -412,6 +435,139 @@ export const CrossGoalAnalytics: React.FC<CrossGoalAnalyticsProps> = ({
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+          </div>
+
+          {/* Collapsible Model Validation (xG Calibration) Card */}
+          <div className="bg-white border border-[#E5E0D8] rounded-2xl shadow-sm overflow-hidden">
+            <button
+              type="button"
+              onClick={toggleValidationCard}
+              className="w-full px-5 py-4 flex items-center justify-between text-left hover:bg-[#FAF7F2] transition"
+            >
+              <div className="flex items-center space-x-2.5">
+                <Activity className="w-4 h-4 text-[#F28C28]" />
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#171717]">
+                    Model Validation (xG Calibration)
+                  </h3>
+                  <p className="text-[11px] text-[#525252]">
+                    Held-out 80/20 stratified validation metrics, calibration curve, and feature weights for the scikit-learn shot-threat model.
+                  </p>
+                </div>
+              </div>
+              <ChevronDown
+                className={`w-4 h-4 text-[#525252] transition-transform ${validationOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {validationOpen && (
+              <div className="border-t border-[#E5E0D8] p-5 space-y-4">
+                {validationLoading && (
+                  <div className="py-6 flex items-center justify-center space-x-2 text-xs text-[#525252]">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#F28C28]" />
+                    <span>Computing calibration metrics...</span>
+                  </div>
+                )}
+
+                {!validationLoading && validationReport && (() => {
+                  const bins = validationReport.calibration_bins;
+                  const maxW = Math.max(0.1, ...validationReport.feature_weights.map((f) => Math.abs(f.weight)));
+                  const svgW = 260;
+                  const svgH = 190;
+                  const pad = 28;
+                  const plotW = svgW - pad * 2;
+                  const plotH = svgH - pad * 2;
+                  const sx = (p: number) => pad + Math.max(0, Math.min(1, p)) * plotW;
+                  const sy = (p: number) => svgH - pad - Math.max(0, Math.min(1, p)) * plotH;
+                  const curvePts = bins.filter((b) => b.count > 0).map((b) => `${sx(b.mean_predicted_prob)},${sy(b.observed_goal_rate)}`).join(' ');
+
+                  return (
+                    <div className="space-y-4">
+                      {/* Metric pills */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-3">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#525252] block">ROC-AUC</span>
+                          <span className="text-xl font-extrabold font-mono text-[#171717]">{validationReport.roc_auc.toFixed(3)}</span>
+                        </div>
+                        <div className="bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-3">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#525252] block">Brier Score</span>
+                          <span className="text-xl font-extrabold font-mono text-[#171717]">{validationReport.brier_score.toFixed(3)}</span>
+                        </div>
+                        <div className="bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-3">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#525252] block">Log Loss</span>
+                          <span className="text-xl font-extrabold font-mono text-[#171717]">{validationReport.log_loss.toFixed(3)}</span>
+                        </div>
+                        <div className="bg-[#FEF3E8] border border-[#FCD8B3] rounded-xl p-3">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#C8640C] block">Sample Size</span>
+                          <span className="text-xl font-extrabold font-mono text-[#F28C28]">{validationReport.sample_count}</span>
+                          <span className="text-[9px] text-[#7A4312] block">{validationReport.metrica_shots_included} Metrica shots</span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                        {/* SVG Calibration Curve */}
+                        <div className="lg:col-span-5 bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-3 space-y-1.5">
+                          <span className="text-[11px] font-extrabold text-[#171717] block">
+                            Calibration Curve (Predicted vs Observed)
+                          </span>
+                          <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full max-w-[300px] h-auto">
+                            <line x1={pad} y1={svgH - pad} x2={svgW - pad} y2={svgH - pad} stroke="#cbd5e1" strokeWidth="1" />
+                            <line x1={pad} y1={pad} x2={pad} y2={svgH - pad} stroke="#cbd5e1" strokeWidth="1" />
+                            {/* Perfect calibration diagonal */}
+                            <line x1={sx(0)} y1={sy(0)} x2={sx(1)} y2={sy(1)} stroke="#94a3b8" strokeWidth="1" strokeDasharray="4,3" />
+                            {curvePts && (
+                              <polyline points={curvePts} fill="none" stroke="#F28C28" strokeWidth="2.2" />
+                            )}
+                            {bins.filter((b) => b.count > 0).map((b) => (
+                              <g key={b.bin_label}>
+                                <circle cx={sx(b.mean_predicted_prob)} cy={sy(b.observed_goal_rate)} r="4" fill="#171717" stroke="#F28C28" strokeWidth="1.5" />
+                                <title>{`${b.bin_label}: pred ${(b.mean_predicted_prob * 100).toFixed(1)}% vs obs ${(b.observed_goal_rate * 100).toFixed(1)}% (n=${b.count})`}</title>
+                              </g>
+                            ))}
+                            <text x={svgW / 2} y={svgH - 6} fontSize="9" fill="#525252" textAnchor="middle">Mean Predicted Probability</text>
+                            <text x="10" y={svgH / 2} fontSize="9" fill="#525252" textAnchor="middle" transform={`rotate(-90 10 ${svgH / 2})`}>Observed Goal Rate</text>
+                          </svg>
+                        </div>
+
+                        {/* Standardized Feature Weights */}
+                        <div className="lg:col-span-7 space-y-2">
+                          <span className="text-[11px] font-extrabold text-[#171717] block">
+                            Standardized Logistic Feature Weights
+                          </span>
+                          <div className="space-y-2">
+                            {validationReport.feature_weights.map((fw) => {
+                              const pct = Math.max(8, (Math.abs(fw.weight) / maxW) * 100);
+                              const positive = fw.weight >= 0;
+                              return (
+                                <div key={fw.feature} className="space-y-0.5">
+                                  <div className="flex items-center justify-between text-[11px]">
+                                    <span className="font-mono text-[#171717]">{fw.feature}</span>
+                                    <span className={`font-mono font-bold ${positive ? 'text-emerald-700' : 'text-red-600'}`}>
+                                      {positive ? '+' : ''}{fw.weight.toFixed(3)}
+                                    </span>
+                                  </div>
+                                  <div className="w-full h-2 rounded-full bg-[#FAF7F2] border border-[#E5E0D8] overflow-hidden">
+                                    <div
+                                      className={`h-full rounded-full ${positive ? 'bg-emerald-500' : 'bg-[#F28C28]'}`}
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      <p className="text-[11px] text-[#525252] bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl px-3 py-2">
+                        <strong className="text-[#171717]">Provenance ({validationReport.training_source}):</strong>{' '}
+                        {validationReport.provenance_note}
+                      </p>
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>

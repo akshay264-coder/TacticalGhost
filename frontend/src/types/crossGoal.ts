@@ -66,3 +66,35 @@ export interface CrossGoalSyncResponse {
   synced_count: number;
   summary: CrossGoalSummary;
 }
+
+export interface CalibrationBin {
+  bin_label: string;
+  mean_predicted_prob: number;
+  observed_goal_rate: number;
+  count: number;
+}
+
+export interface FeatureWeightItem {
+  feature: string;
+  weight: number;
+  direction: 'increases_xg' | 'decreases_xg' | string;
+}
+
+export interface XgModelValidationReport {
+  model_type: string;
+  is_calibrated_probability: boolean;
+  calibration_method: string;
+  training_source: string;
+  metrica_shots_included: number;
+  geometry_priors_count: number;
+  sample_count: number;
+  train_count: number;
+  test_count: number;
+  base_goal_rate: number;
+  roc_auc: number;
+  brier_score: number;
+  log_loss: number;
+  calibration_bins: CalibrationBin[];
+  feature_weights: FeatureWeightItem[];
+  provenance_note: string;
+}

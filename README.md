@@ -9,7 +9,8 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178c6.svg)](https://typescriptlang.org)
 [![Vite](https://img.shields.io/badge/Vite-5.4-646cff.svg)](https://vitejs.dev)
 [![Tailwind CSS](https://img.shields.io/badge/TailwindCSS-3.4-38bdf8.svg)](https://tailwindcss.com)
-[![Tests](https://img.shields.io/badge/Tests-159%20Passed-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-170%20Passed-brightgreen.svg)]()
+[![CI](https://img.shields.io/badge/CI-GitHub%20Actions-blue.svg)](.github/workflows/ci.yml)
 [![OpenCV](https://img.shields.io/badge/OpenCV-5.0+-red.svg)](https://opencv.org)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
 
@@ -69,7 +70,7 @@ TacticalGhost/
 │   │   ├── video_jobs/                # Video tracking JSONs, calibration & insights
 │   │   └── reports/                   # Persistent storage for generated dossiers
 │   │   └── tactical_analytics.db      # Local SQLite cross-goal warehouse (gitignored)
-│   ├── tests/                         # 159 pytest unit and integration tests
+│   ├── tests/                         # 170 pytest unit and integration tests (0 warnings)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
@@ -106,7 +107,7 @@ TacticalGhost/
 | **Frontend Framework** | React 18, TypeScript 5.6, Vite 5.4 | Real-time 25 Hz coordinate rendering, state management, SPA |
 | **Styling & UI System** | Tailwind CSS 3.4, Lucide Icons | Warm Cream (`#F5F0E6`) & Orange Accent (`#F28C28`) design system |
 | **Reporting System** | Jinja2, WeasyPrint, pure SVG | Deterministic HTML/PDF/JSON tactical dossier compilation |
-| **Quality Assurance** | Pytest, TypeScript Strict Mode | 159 backend tests, 0 TypeScript compile errors |
+| **Quality Assurance** | Pytest, TypeScript Strict Mode, GitHub Actions CI | 170 backend tests (0 warnings), 0 TypeScript errors, code-split chunks |
 
 ---
 
@@ -296,13 +297,15 @@ TacticalGhost extends optical tracking analysis directly to short uploaded match
    - **Jersey Colour Team Clustering:** Masks turf pixels in the upper-torso crop and clusters outfield players in CIE Lab colour space with K-Means (`n_clusters=2`), excluding referee/goalkeeper outliers.
    - **Clip Trimmer & Shot Isolation:** Interactive in-app `[start_time_s, end_time_s]` clip window (up to 45s) with `/preview-window` team re-detection and HSV histogram correlation (`< 0.65`) camera-cut isolation so mistakes are never mixed across replay angles.
    - **Defending-Half Auto-Calibration:** Maps auto-trapezoid homography directly onto the selected defending half (`x ∈ [0, 58]` left or `[47, 105]` right), alongside optional manual 4-point pitch calibration.
+   - **Broadcast Tracking Stabilization & 1-Click Demo:** Adds sparse Lucas-Kanade optical-flow camera pan compensation (`CameraMotionCompensator`), 4-state constant-velocity ball Kalman dropout bridging (`BallKalmanTracker`, up to 12 frames), and a built-in 1-click 10-second `1280×720` demo clip (`POST /api/video-uploads/demo-clip`).
+   - **Deterministic Spatial Tactical Roles:** Translates anonymous video tracker IDs into orientation-aware role labels (`LB`, `LCB`, `RCB`, `RB`, `DM`, `LW`, `ST`) across video boxes, 2D pitch discs, breakdowns, and PDF dossiers (`tactical_role_labels.py`).
 
 2. **Goal-Conceded Mistake Intelligence & Counterfactual Ghost Fix (`goal_mistake_analyzer.py`):**
    - Reuses `DefensiveVulnerabilityDetector`, `PressingIntelligenceAnalyzer`, and Spearman `PitchControlEngine` across both Metrica curated goals (e.g., `seq_g2_goal_away`) and uploaded `vid_*` clips.
    - Dynamically recomputes `Home` vs `Away` defensive perspectives (automatically flipping `defending_goal_x` on `vid_*` sequences).
    - Computes **counterfactual Ghost Fixes** by shifting only the primary culprit outfield defender (goalkeeper excluded) and measuring the resulting drop in attacking pitch control (`danger_reduction_pct`).
-   - Offers **`Simple Breakdown`** (default plain-English Match-of-the-Day headline, threat verdict, and 4 clickable `MM:SS` chapters) and **`Pro Analytics`** (`escape_breakdown`, live heuristic Goal Chance % sparkline, attacker decision options, and scorer approach path with `min_gap_m <= 10.0m` bypass filtering).
-   - **Epistemic Note:** Goal Chance % is a deterministic geometric threat heuristic (distance, open goal angle, blockers, control) — **not** calibrated historical Expected Goals (xG).
+   - Offers **`Simple Breakdown`** (default plain-English Match-of-the-Day headline, threat verdict, and 4 clickable `MM:SS` chapters) and **`Pro Analytics`** (`escape_breakdown`, live calibrated xG % sparkline, attacker decision options, and scorer approach path with `min_gap_m <= 10.0m` bypass filtering).
+   - **Calibrated ML Shot-Threat (xG) Model (`xg_model.py`):** `StandardScaler` + `LogisticRegression` wrapped in `CalibratedClassifierCV(method="sigmoid", cv=3)` trained deterministically on `metrica_shots_plus_geometry_priors`, exposing held-out `ROC-AUC`, `Brier Score`, `Log Loss`, calibration curve bins, and feature weights via `GET /api/analytics/cross-goal/model-validation`.
 
 3. **SQLite Cross-Goal Analytics Warehouse (`analytics_db.py`):**
    - Zero-dependency Python stdlib `sqlite3` database (`backend/data/tactical_analytics.db`, gitignored) with 3 normalized tables (`goal_analyses`, `mistake_records`, `escape_records`) and `ON DELETE CASCADE` foreign keys.
@@ -315,8 +318,9 @@ TacticalGhost extends optical tracking analysis directly to short uploaded match
 
 TacticalGhost maintains an extensive, regression-free automated test suite:
 
-- **Backend Pytest Suite**: **159 / 159 tests passing** (`.venv\Scripts\python.exe -m pytest backend/tests -q`).
-- **Frontend Production Build**: **0 TypeScript errors**, bundled cleanly via Vite (`npm run build --prefix frontend`).
+- **Backend Pytest Suite**: **170 / 170 tests passing, 0 warnings** (`.venv\Scripts\python.exe -m pytest backend/tests -q`).
+- **Frontend Production Build**: **0 TypeScript errors, 0 chunk warnings**, route-level code splitting via `React.lazy` (`npm run build --prefix frontend`).
+- **Continuous Integration**: Automated 2-job workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) running backend `pytest` and frontend production builds on `push` and `pull_request` to `main`.
 - **Validation Rules**:
   - `Rule 7 & 9`: Defender closing velocity ($v > 2.5\text{ m/s}$) and time-to-contact ($TTC < 2.5\text{ s}$) required for pressing classification. Proximity alone is never counted.
   - `Rule 8`: Defensive line gaps evaluated contextually with ball carrier pressure and passing feasibility.

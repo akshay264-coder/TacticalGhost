@@ -135,3 +135,19 @@ export async function deleteVideoJob(jobId: string): Promise<{ deleted: boolean;
   if (!res.ok) throw new Error(`Failed to delete video job ${jobId}`);
   return res.json();
 }
+
+export async function loadDemoClip(): Promise<VideoUploadJob> {
+  const res = await fetch(`${BASE_URL}/demo-clip`, { method: 'POST' });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => 'Demo clip failed');
+    let msg = `Failed to load built-in demo clip (${res.status})`;
+    try {
+      const parsed = JSON.parse(errText);
+      if (parsed?.detail) msg = parsed.detail;
+    } catch {
+      if (errText) msg = errText;
+    }
+    throw new Error(msg);
+  }
+  return res.json();
+}

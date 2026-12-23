@@ -175,3 +175,99 @@ class PitchHomographyCalibrator:
             "calibrated_region": self.calibrated_region,
             "pitch_dimensions": {"length": self.pitch_length, "width": self.pitch_width},
         }
+
+
+class CameraMotionCompensator:
+    """
+    Lightweight sparse Lucas-Kanade optical-flow camera pan compensator (Phase 10).
+
+    Tracks pitch/background keypoints (masking out detected player bounding boxes)
+    to estimate cumulative frame-to-frame translation (dx, dy) within a continuous
+    camera shot. Resets cleanly on every scene cut and clamps cumulative shifts to
+    `max_shift_ratio * frame_dim` so noisy frames cannot blow up homography projections.
+    """
+
+    def __init__(self, max_shift_ratio: float = 0.35, max_corners: int = 120):
+        self.max_shift_ratio = float(min(0.35, max(0.05, max_shift_ratio)))
+        self.max_corners = int(max(20, max_corners))
+        self._prev_gray: Optional[np.ndarray] = None
+        self.cum_dx: float = 0.0
+        self.cum_dy: float = 0.0
+
+    def reset(self) -> None:
+        self._prev_gray = None
+        self.cum_dx = 0.0
+        self.cum_dy = 0.0
+
+    def update(
+        self,
+        frame_bgr: np.ndarray,
+        exclude_boxes: Optional[Sequence[Sequence[float]]] = None,
+    ) -> Tuple[float, float]:
+        """Updates cumulative pan offset (cum_dx, cum_dy) in pixels for `frame_bgr`."""
+        if frame_bgr is None or frame_bgr.size == 0:
+            return (self.cum_dx, self.cum_dy)
+
+        gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+        h, w = gray.shape[:2]
+
+        if self._prev_gray is None or self._prev_gray.shape != gray.shape:
+            self._prev_gray = gray
+            self.cum_dx = 0.0
+            self.cum_dy = 0.0
+            return (0.0, 0.0)
+
+        # Mask out detected player bounding boxes so only pitch/background drives flow
+        mask = np.full((h, w), 255, dtype=np.uint8)
+        if exclude_boxes:
+            for box in exclude_boxes:
+                if len(box) < 4:
+                    continue
+                x1 = max(0, min(w - 1, int(round(float(box[0]) - 4))))
+                y1 = max(0, min(h - 1, int(round(float(box[1]) - 4))))
+                x2 = max(0, min(w, int(round(float(box[2]) + 4))))
+                y2 = max(0, min(h, int(round(float(box[3]) + 4))))
+                if x2 > x1 and y2 > y1:
+                    mask[y1:y2, x1:x2] = 0
+
+        pts_prev = cv2.goodFeaturesToTrack(
+            self._prev_gray,
+            maxCorners=self.max_corners,
+            qualityLevel=0.02,
+            minDistance=12,
+            blockSize=5,
+            mask=mask,
+        )
+        dx, dy = 0.0, 0.0
+        if pts_prev is not None and len(pts_prev) >= 4:
+            pts_next, status, _ = cv2.calcOpticalFlowPyrLK(
+                self._prev_gray,
+                gray,
+                pts_prev,
+                None,
+                winSize=(15, 15),
+                maxLevel=2,
+                criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 10, 0.03),
+            )
+            if pts_next is not None and status is not None:
+                good_mask = status.reshape(-1) == 1
+                good_prev = pts_prev.reshape(-1, 2)[good_mask]
+                good_next = pts_next.reshape(-1, 2)[good_mask]
+                if len(good_prev) >= 4:
+                    deltas = good_next - good_prev
+                    med_dx = float(np.median(deltas[:, 0]))
+                    med_dy = float(np.median(deltas[:, 1]))
+                    # Ignore absurd single-step jumps (> 12% frame width)
+                    if abs(med_dx) <= w * 0.12 and abs(med_dy) <= h * 0.12:
+                        dx, dy = med_dx, med_dy
+
+        max_dx = w * self.max_shift_ratio
+        max_dy = h * self.max_shift_ratio
+        self.cum_dx = float(np.clip(self.cum_dx + dx, -max_dx, max_dx))
+        self.cum_dy = float(np.clip(self.cum_dy + dy, -max_dy, max_dy))
+        self._prev_gray = gray
+        return (round(self.cum_dx, 2), round(self.cum_dy, 2))
+
+    def compensate_point(self, u: float, v: float) -> Tuple[float, float]:
+        """Shifts pixel (u, v) back into the shot's reference frame."""
+        return (float(u) - self.cum_dx, float(v) - self.cum_dy)

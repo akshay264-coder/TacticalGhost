@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, Suspense, lazy } from 'react';
 import {
   SequenceMeta,
   TrackingFrame,
@@ -36,15 +36,35 @@ import { PlayerInteractionsPanel } from './components/modules/PlayerInteractions
 import { TacticalDecisionsPanel } from './components/modules/TacticalDecisionsPanel';
 import { GoalMistakesPanel } from './components/modules/GoalMistakesPanel';
 import { PlayerInspectorModal } from './components/inspector/PlayerInspectorModal';
-import { SequenceComparisonDashboard } from './components/comparison/SequenceComparisonDashboard';
-import { TacticalIntelligenceCentre } from './components/patterns/TacticalIntelligenceCentre';
-import { OpponentIntelligenceCentre } from './components/opponent/OpponentIntelligenceCentre';
-import { PlayerScoutingCentre } from './components/scouting/PlayerScoutingCentre';
-import { CoachDecisionCentre } from './components/coach/CoachDecisionCentre';
-import { ReportingCentre } from './components/reporting/ReportingCentre';
-import { VideoIntelligenceCentre } from './components/video/VideoIntelligenceCentre';
-import { VideoMistakeLab } from './components/video/VideoMistakeLab';
-import { CrossGoalAnalytics } from './components/analytics/CrossGoalAnalytics';
+
+// Route-level code splitting for heavy tactical views
+const SequenceComparisonDashboard = lazy(() =>
+  import('./components/comparison/SequenceComparisonDashboard').then((m) => ({ default: m.SequenceComparisonDashboard }))
+);
+const TacticalIntelligenceCentre = lazy(() =>
+  import('./components/patterns/TacticalIntelligenceCentre').then((m) => ({ default: m.TacticalIntelligenceCentre }))
+);
+const OpponentIntelligenceCentre = lazy(() =>
+  import('./components/opponent/OpponentIntelligenceCentre').then((m) => ({ default: m.OpponentIntelligenceCentre }))
+);
+const PlayerScoutingCentre = lazy(() =>
+  import('./components/scouting/PlayerScoutingCentre').then((m) => ({ default: m.PlayerScoutingCentre }))
+);
+const CoachDecisionCentre = lazy(() =>
+  import('./components/coach/CoachDecisionCentre').then((m) => ({ default: m.CoachDecisionCentre }))
+);
+const ReportingCentre = lazy(() =>
+  import('./components/reporting/ReportingCentre').then((m) => ({ default: m.ReportingCentre }))
+);
+const VideoIntelligenceCentre = lazy(() =>
+  import('./components/video/VideoIntelligenceCentre').then((m) => ({ default: m.VideoIntelligenceCentre }))
+);
+const VideoMistakeLab = lazy(() =>
+  import('./components/video/VideoMistakeLab').then((m) => ({ default: m.VideoMistakeLab }))
+);
+const CrossGoalAnalytics = lazy(() =>
+  import('./components/analytics/CrossGoalAnalytics').then((m) => ({ default: m.CrossGoalAnalytics }))
+);
 
 import {
   Shield,
@@ -609,6 +629,18 @@ export default function App() {
 
       {/* Main Content Workspace */}
       <main className="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto relative">
+        <Suspense
+          fallback={
+            <div className="bg-white border border-[#E5E0D8] rounded-2xl p-10 flex flex-col items-center justify-center space-y-3 shadow-sm min-h-[320px]">
+              <Loader2 className="w-7 h-7 text-[#F28C28] animate-spin" />
+              <div className="space-y-2 w-full max-w-md">
+                <div className="h-3 rounded-full bg-[#FAF7F2] animate-pulse w-3/4 mx-auto" />
+                <div className="h-2.5 rounded-full bg-[#FAF7F2] animate-pulse w-1/2 mx-auto" />
+              </div>
+              <span className="text-xs font-medium text-[#525252]">Loading tactical module...</span>
+            </div>
+          }
+        >
         {appMode === 'dashboard' ? (
           <MainDashboard onNavigate={setAppMode} sequencesCount={sequences.length} />
         ) : appMode === 'video' ? (
@@ -919,6 +951,7 @@ export default function App() {
             </div>
           </div>
         )}
+        </Suspense>
       </main>
     </div>
   );

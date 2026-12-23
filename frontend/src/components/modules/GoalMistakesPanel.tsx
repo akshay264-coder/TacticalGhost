@@ -338,7 +338,9 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
                   />
                 </div>
                 <p className="text-[10px] text-[#A39E93]">
-                  Heuristic geometric threat estimate (not calibrated historical xG).
+                  {analysis.model_meta?.is_calibrated_probability
+                    ? `Calibrated ML xG (${analysis.model_meta.roc_auc !== undefined ? `ROC-AUC ${analysis.model_meta.roc_auc.toFixed(2)}` : ''}${analysis.model_meta.brier_score !== undefined ? ` • Brier ${analysis.model_meta.brier_score.toFixed(3)}` : ''})`
+                    : 'Geometric shot-threat estimate.'}
                 </p>
               </div>
             </div>
@@ -526,8 +528,15 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
                   <TrendingUp className="w-3.5 h-3.5 text-[#F28C28]" />
                   <span className="text-xs font-extrabold text-[#171717]">Goal Chance Progression</span>
                 </div>
-                <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#FAF7F2] border border-[#E5E0D8] text-[#525252]" title="Geometric threat heuristic (not calibrated historical xG)">
-                  Heuristic • Not xG
+                <span
+                  className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#FEF3E8] border border-[#FCD8B3] text-[#C8640C]"
+                  title={
+                    analysis.model_meta
+                      ? `Calibrated scikit-learn logistic xG • ROC-AUC ${analysis.model_meta.roc_auc?.toFixed(3) ?? '—'} • Brier ${analysis.model_meta.brier_score?.toFixed(3) ?? '—'} (${analysis.model_meta.training_source})`
+                      : 'Calibrated scikit-learn logistic xG model'
+                  }
+                >
+                  CALIBRATED ML • xG
                 </span>
               </div>
 

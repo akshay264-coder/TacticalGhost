@@ -3,6 +3,7 @@ import {
   CrossGoalSummary,
   CrossGoalSyncResponse,
   CrossGoalTeamFilter,
+  XgModelValidationReport,
 } from '../types/crossGoal';
 
 const BASE_URL = '/api/analytics/cross-goal';
@@ -35,4 +36,10 @@ export function getCrossGoalCsvExportUrl(
     defending_team: defendingTeam,
   });
   return `${BASE_URL}/export.csv?${params.toString()}`;
+}
+
+export async function fetchXgModelValidation(): Promise<XgModelValidationReport> {
+  const res = await fetch(`${BASE_URL}/model-validation`);
+  if (!res.ok) throw new Error('Failed to load xG model validation report');
+  return res.json();
 }

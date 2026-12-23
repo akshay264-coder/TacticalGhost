@@ -62,3 +62,15 @@ def export_cross_goal_csv(
             "Content-Disposition": 'attachment; filename="tacticalghost_goal_mistakes.csv"'
         },
     )
+
+
+@router.get("/model-validation")
+def get_xg_model_validation() -> Dict[str, Any]:
+    """
+    Returns honest held-out validation metrics (ROC-AUC, Brier score, Log Loss),
+    5-bin calibration curve data, and standardized feature weights for the
+    calibrated scikit-learn shot-threat (xG) model.
+    """
+    from app.modules.xg_model import get_default_xg_model
+
+    return get_default_xg_model().get_validation_report()

@@ -707,3 +707,87 @@ def test_scan_moments_ranks_distinct_windows_for_each_team(tmp_path: Path):
     assert red_moments[0]["inferred_home_defending_side"] == "right"
     assert red_moments[0]["start_time_s"] >= 5.5
     assert blue_moments[0]["timestamp_range_label"] != red_moments[0]["timestamp_range_label"]
+
+
+# ---------------------------------------------------------------------------
+# 9. Phase 10 Tests: Camera Pan Compensation, Ball Kalman & 1-Click Demo Clip
+# ---------------------------------------------------------------------------
+
+def test_camera_motion_compensator_tracks_shift_and_resets():
+    from app.modules.video_ingestion.homography import CameraMotionCompensator
+
+    h, w = 240, 320
+    base = np.full((h, w, 3), (45, 130, 55), dtype=np.uint8)
+    # Add high-contrast stationary pitch line corners & markings
+    rng = np.random.default_rng(42)
+    for _ in range(45):
+        cx, cy = int(rng.integers(25, w - 25)), int(rng.integers(25, h - 25))
+        cv2.circle(base, (cx, cy), 4, (230, 230, 230), -1)
+
+    # Shift image right by +8 pixels
+    M = np.float32([[1, 0, 8], [0, 1, 0]])
+    shifted = cv2.warpAffine(base, M, (w, h), borderValue=(45, 130, 55))
+
+    comp = CameraMotionCompensator(max_shift_ratio=0.35)
+    dx0, dy0 = comp.update(base)
+    assert (dx0, dy0) == (0.0, 0.0)
+
+    dx1, dy1 = comp.update(shifted)
+    assert 4.0 <= dx1 <= 12.0
+    assert abs(dy1) <= 3.0
+    # Safety clamp never exceeds max_shift_ratio * frame width
+    assert abs(dx1) <= w * 0.35
+
+    comp.reset()
+    assert (comp.cum_dx, comp.cum_dy) == (0.0, 0.0)
+
+
+def test_ball_kalman_tracker_bridges_short_dropouts_and_expires():
+    from app.modules.video_ingestion.tracker_pipeline import BallKalmanTracker
+
+    kf = BallKalmanTracker(fps=10.0, max_dropout_frames=12)
+    # Seed moving ball along +x at 1m per step (10 m/s)
+    for i in range(6):
+        bx, by, _, _, interp = kf.step(20.0 + i * 1.0, 34.0)
+        assert bx is not None and by is not None
+        assert interp is False
+
+    # Drop 4 frames -> Kalman bridges smoothly with interpolated=True
+    bridged_xs = []
+    for _ in range(4):
+        bx, by, _, _, interp = kf.step(None, None)
+        assert bx is not None and by is not None
+        assert interp is True
+        bridged_xs.append(bx)
+    assert bridged_xs[-1] > 25.0
+
+    # Continue dropping beyond 12 total missed frames -> expires cleanly to None
+    last_x = None
+    for _ in range(10):
+        last_x, _, _, _, _ = kf.step(None, None)
+    assert last_x is None
+
+
+def test_demo_clip_endpoint_returns_ready_analyzed_job(tmp_path: Path, monkeypatch):
+    store = VideoUploadStore(base_dir=str(tmp_path))
+    pipeline = VideoTrackerPipeline(store=store)
+    monkeypatch.setattr(routes_video_ingestion, "default_video_store", store)
+    monkeypatch.setattr(routes_video_ingestion, "pipeline", pipeline)
+
+    job = routes_video_ingestion.create_or_load_demo_clip()
+    assert job["job_id"] == "demo_broadcast_goal"
+    assert job["status"] == "ready"
+    assert job["home_defending_side"] == "left"
+    assert store.source_path("demo_broadcast_goal").exists()
+
+    tracking = store.get_tracking("demo_broadcast_goal")
+    assert tracking is not None and tracking["total_frames"] >= 10
+    assert "player_role_labels" in tracking
+    assert "ball_interpolated" in tracking["frames"][0]["ball"]
+
+    mistakes = store.get_mistakes("demo_broadcast_goal")
+    assert mistakes is not None
+    assert mistakes.get("model_meta", {}).get("model_type") == "calibrated_logistic_xg"
+    # Second call reuses cached ready job instantaneously
+    cached = routes_video_ingestion.create_or_load_demo_clip()
+    assert cached["analysis_run_id"] == job["analysis_run_id"]

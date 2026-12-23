@@ -298,3 +298,214 @@ def delete_video_upload_job(job_id: str):
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Video job {job_id} not found")
     return {"deleted": True, "job_id": job_id}
+
+
+def _generate_demo_broadcast_clip(output_path: Path, fps: float = 15.0, duration_s: float = 10.0) -> None:
+    """
+    Renders a crisp 10-second 1280x720 synthetic wide-angle broadcast football clip:
+    6 Home defenders (sky-blue) vs 4 Away attackers (white) executing a double-commit
+    seam break and shot into the left goal at t=8.2s.
+    """
+    import cv2
+    import numpy as np
+
+    w, h = 1280, 720
+    n_frames = int(round(fps * duration_s))
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    writer = cv2.VideoWriter(str(output_path), fourcc, fps, (w, h))
+    if not writer.isOpened():
+        raise RuntimeError(f"Failed to open VideoWriter for demo clip: {output_path}")
+
+    # Pre-render pitch background with alternating mowing stripes & crisp box markings
+    bg = np.full((h, w, 3), (42, 128, 48), dtype=np.uint8)
+    stripe_w = 80
+    for sx in range(0, w, stripe_w * 2):
+        bg[:, sx : sx + stripe_w] = (48, 138, 54)
+    # Dark stadium stand band at top (outside pitch)
+    bg[0:76, :] = (28, 30, 34)
+    # White touchlines, left penalty box, 6-yard box, goalposts & halfway line
+    cv2.rectangle(bg, (70, 92), (1210, 668), (235, 235, 235), 3)
+    cv2.line(bg, (1080, 92), (1080, 668), (235, 235, 235), 2)
+    cv2.rectangle(bg, (70, 178), (370, 582), (235, 235, 235), 3)
+    cv2.rectangle(bg, (70, 290), (175, 470), (235, 235, 235), 3)
+    cv2.circle(bg, (275, 380), 5, (235, 235, 235), -1)
+    cv2.ellipse(bg, (275, 380), (110, 110), 0, -48, 48, (235, 235, 235), 2)
+    # Left goal frame
+    cv2.rectangle(bg, (42, 326), (70, 434), (240, 240, 240), 4)
+
+    home_bgr = (235, 165, 35)   # Sky-blue Home kit
+    away_bgr = (242, 242, 246)  # Crisp white Away kit
+    ball_bgr = (30, 155, 255)   # High-visibility orange-gold match ball
+
+    def _lerp(a: float, b: float, u: float) -> float:
+        return a + (b - a) * max(0.0, min(1.0, u))
+
+    def _draw_player(canvas: np.ndarray, cx: float, cy: float, color: tuple, outline: tuple) -> None:
+        ix, iy = int(round(cx)), int(round(cy))
+        cv2.ellipse(canvas, (ix, iy + 26), (14, 5), 0, 0, 360, (25, 70, 30), -1)
+        cv2.rectangle(canvas, (ix - 12, iy - 28), (ix + 12, iy + 24), color, -1)
+        cv2.rectangle(canvas, (ix - 12, iy - 28), (ix + 12, iy + 24), outline, 2)
+        cv2.circle(canvas, (ix, iy - 34), 7, (215, 185, 160), -1)
+
+    for i in range(n_frames):
+        t = i / fps
+        u = t / duration_s
+        frame = bg.copy()
+
+        # Phase of the breakdown: 0..0.45 build-up, 0.45..0.75 double-commit seam open, 0.75..1.0 shot
+        commit_u = max(0.0, min(1.0, (u - 0.30) / 0.35))
+        shot_u = max(0.0, min(1.0, (u - 0.78) / 0.14))
+
+        # 6 Home sky-blue defenders
+        home_positions = [
+            (92, _lerp(378, 366, u)),                                      # GK
+            (_lerp(295, 245, u), _lerp(185, 200, u)),                      # RB
+            (_lerp(310, 265, u), _lerp(315, 250, commit_u)),               # RCB (chases ball wide!)
+            (_lerp(315, 275, u), _lerp(420, 292, commit_u)),               # LCB (double-commits toward ball!)
+            (_lerp(305, 265, u), _lerp(540, 520, u)),                      # LB
+            (_lerp(500, 425, u), _lerp(370, 325, u)),                      # Holding Mid
+        ]
+        # 4 Away white attackers
+        carrier_x = _lerp(660, 355, min(1.0, u / 0.70))
+        carrier_y = _lerp(245, 255, min(1.0, u / 0.70))
+        striker_x = _lerp(560, 255, min(1.0, u / 0.80))
+        striker_y = _lerp(445, 385, min(1.0, u / 0.80))
+        away_positions = [
+            (carrier_x, carrier_y),                                        # Ball carrier / Assister
+            (striker_x, striker_y),                                        # Scorer darting into opened seam
+            (_lerp(680, 440, u), _lerp(530, 495, u)),                      # Left Winger
+            (_lerp(760, 510, u), _lerp(350, 365, u)),                      # Support Mid
+        ]
+
+        for hx, hy in home_positions:
+            _draw_player(frame, hx, hy, home_bgr, (20, 60, 120))
+        for ax, ay in away_positions:
+            _draw_player(frame, ax, ay, away_bgr, (60, 60, 70))
+
+        # Match ball: with carrier -> through-ball pass (0.68..0.78) -> shot into left goal (0.78..0.92)
+        if u < 0.68:
+            bx, by = carrier_x - 16, carrier_y + 18
+        elif u < 0.78:
+            pu = (u - 0.68) / 0.10
+            bx = _lerp(carrier_x - 16, striker_x - 12, pu)
+            by = _lerp(carrier_y + 18, striker_y + 14, pu)
+        else:
+            bx = _lerp(striker_x - 12, 58.0, shot_u)
+            by = _lerp(striker_y + 14, 362.0, shot_u)
+        cv2.circle(frame, (int(round(bx)), int(round(by))), 7, ball_bgr, -1)
+        cv2.circle(frame, (int(round(bx)), int(round(by))), 7, (255, 255, 255), 1)
+
+        writer.write(frame)
+
+    writer.release()
+
+
+def _demo_clip_detector(frame_bgr):
+    """Fast deterministic chromatic detector tailored for the built-in sky-blue vs white demo clip."""
+    import cv2
+    import numpy as np
+
+    hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
+    # Sky-blue Home kit
+    m_blue = cv2.inRange(hsv, np.array([92, 110, 100]), np.array([125, 255, 255]))
+    # White Away kit (ignore thin white pitch lines via solid area >= 600 & height >= 36)
+    m_white = cv2.inRange(hsv, np.array([0, 0, 220]), np.array([180, 28, 255]))
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+    m_white = cv2.morphologyEx(m_white, cv2.MORPH_OPEN, kernel)
+
+    players = []
+    for mask in (m_blue, m_white):
+        cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for c in cnts:
+            area = cv2.contourArea(c)
+            if area < 550 or area > 6000:
+                continue
+            x, y, bw, bh = cv2.boundingRect(c)
+            if bh >= 32 and bw <= 65 and y >= 70:
+                players.append([float(x), float(y), float(x + bw), float(y + bh)])
+
+    # Orange-gold match ball
+    m_ball = cv2.inRange(hsv, np.array([10, 160, 180]), np.array([28, 255, 255]))
+    cnts_b, _ = cv2.findContours(m_ball, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    ball_box = None
+    best_area = 0.0
+    for c in cnts_b:
+        area = cv2.contourArea(c)
+        if 25 <= area <= 450 and area > best_area:
+            x, y, bw, bh = cv2.boundingRect(c)
+            best_area = area
+            ball_box = [float(x), float(y), float(x + bw), float(y + bh)]
+
+    return players, ball_box
+
+
+@router.post("/demo-clip")
+def create_or_load_demo_clip():
+    """
+    Generates (or reuses cached) 10-second 1280x720 synthetic wide-angle broadcast
+    goal clip (`demo_broadcast_goal`), runs tracking + role labels + calibrated xG
+    mistake analysis immediately, and returns the ready job for 1-click exploration.
+    """
+    demo_job_id = "demo_broadcast_goal"
+    existing = default_video_store.get_status(demo_job_id)
+    if existing and existing.get("status") == "ready" and default_video_store.source_path(demo_job_id).exists():
+        return existing
+
+    if not existing:
+        default_video_store.create_job(
+            original_filename="demo_broadcast_goal.mp4",
+            title="Built-In Demo — Double-Commit Seam Break Goal",
+            job_id=demo_job_id,
+        )
+
+    source_path = default_video_store.source_path(demo_job_id)
+    preview_path = default_video_store.preview_path(demo_job_id)
+
+    _generate_demo_broadcast_clip(source_path, fps=15.0, duration_s=10.0)
+    video_meta, clusters, _ = extract_video_metadata_and_preview(
+        source_path=str(source_path),
+        preview_path=str(preview_path),
+        use_yolo=False,
+        detector_fn=_demo_clip_detector,
+    )
+
+    # Sky-blue Home cluster has higher Blue than Red (rgb[2] > rgb[0])
+    home_cid = 0
+    if clusters:
+        home_cid = min(clusters, key=lambda c: c["rgb"][0] - c["rgb"][2])["cluster_id"]
+    home_lab, away_lab = resolve_team_lab_centers(clusters, home_cid)
+    run_id = uuid.uuid4().hex
+
+    default_video_store.update_status(
+        demo_job_id,
+        status="queued",
+        progress_pct=0.0,
+        error=None,
+        analysis_run_id=run_id,
+        video_meta=video_meta,
+        clusters=clusters,
+        home_cluster_id=home_cid,
+        home_lab_center=home_lab,
+        away_lab_center=away_lab,
+        home_defending_side="left",
+        goal_timestamp_s=8.2,
+        clip_window={"start_time_s": 0.0, "end_time_s": 10.0},
+        detector_backend="demo_chromatic",
+    )
+
+    final_status = pipeline.run_job(
+        job_id=demo_job_id,
+        home_cluster_id=home_cid,
+        defending_team="Home",
+        home_defending_side="left",
+        goal_timestamp_s=8.2,
+        start_time_s=0.0,
+        end_time_s=10.0,
+        sample_fps=10.0,
+        use_yolo=False,
+        detector_fn=_demo_clip_detector,
+        analysis_run_id=run_id,
+        home_lab_center=home_lab,
+        away_lab_center=away_lab,
+    )
+    return final_status

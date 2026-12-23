@@ -408,16 +408,16 @@ def test_phase3c_chance_timeline_approach_and_finish_seq_g2_goal_away():
         assert 0.0 <= pt["home_stop_prob_pct"] <= 100.0
         assert abs((pt["goal_chance_pct"] + pt["home_stop_prob_pct"]) - 100.0) <= 0.2
         assert ":" in pt["timestamp_label"]
-        assert pt["model_type"] == "geometric_threat_heuristic"
-        assert pt["is_calibrated_probability"] is False
+        assert pt["model_type"] == "calibrated_logistic_xg"
+        assert pt["is_calibrated_probability"] is True
     for m in a["mistakes"]:
         assert "chance_delta_pct" in m and m["chance_delta_pct"] >= 0.0
 
     # 2. moment_chances
     mc = a["moment_chances"]
     assert mc is not None
-    assert mc["model_type"] == "geometric_threat_heuristic"
-    assert mc["is_calibrated_probability"] is False
+    assert mc["model_type"] == "calibrated_logistic_xg"
+    assert mc["is_calibrated_probability"] is True
     assert 0.0 <= mc["chance_before_mistake_pct"] <= 100.0
     assert 0.0 <= mc["chance_after_mistake_pct"] <= 100.0
     assert 0.0 <= mc["chance_at_goal_pct"] <= 100.0
@@ -455,8 +455,8 @@ def test_phase3c_chance_timeline_approach_and_finish_seq_g2_goal_away():
     assert 0.0 < gf["open_goal_angle_deg"] < 180.0
     assert gf["nearest_blocker_dist_m"] >= 0.0
     assert 0.0 <= gf["final_goal_chance_pct"] <= 100.0
-    assert gf["model_type"] == "geometric_threat_heuristic"
-    assert gf["is_calibrated_probability"] is False
+    assert gf["model_type"] == "calibrated_logistic_xg"
+    assert gf["is_calibrated_probability"] is True
     assert isinstance(gf["approach_to_goal_story"], str) and len(gf["approach_to_goal_story"]) > 30
     assert "Build-Up (Central) to Build-Up" not in gf["approach_to_goal_story"]
     assert "0v0" not in a["escape_breakdown"]["local_matchup"]["ratio_label"]

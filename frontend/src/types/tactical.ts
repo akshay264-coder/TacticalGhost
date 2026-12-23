@@ -498,6 +498,15 @@ export interface GoalMistakeAnalysis {
   goal_finish?: GoalFinish | null;
   simple_summary?: SimpleSummary | null;
   player_role_labels?: Record<string, PlayerRoleLabel>;
+  model_meta?: {
+    model_type: string;
+    is_calibrated_probability: boolean;
+    training_source: string;
+    roc_auc?: number;
+    brier_score?: number;
+    log_loss?: number;
+    sample_count?: number;
+  };
   defensive_accountability: DefensiveAccountabilityRow[];
   timeline: Array<Record<string, any>>;
   summary: string;

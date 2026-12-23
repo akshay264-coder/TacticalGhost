@@ -21,7 +21,7 @@ from scipy.optimize import linear_sum_assignment
 from app.core.pitch import PITCH_DIMS, compute_kinematics
 from app.modules.goal_mistake_analyzer import GoalConcededMistakeAnalyzer, infer_defending_goal_x
 from app.modules.tactical_role_labels import assign_sequence_role_labels
-from app.modules.video_ingestion.homography import PitchHomographyCalibrator
+from app.modules.video_ingestion.homography import CameraMotionCompensator, PitchHomographyCalibrator
 from app.modules.video_ingestion.team_classifier import (
     assign_track_teams,
     cluster_jersey_colors,
@@ -403,6 +403,100 @@ def refresh_preview_window(
     }
     clip_window = {"start_time_s": win_start, "end_time_s": win_end}
     return video_meta, clusters, backend_used, clip_window
+
+
+class BallKalmanTracker:
+    """
+    Constant-velocity 4-state [x, y, vx, vy] Kalman filter for ball tracking
+    in metric pitch coordinates (Phase 10).
+
+    Smooths observed ball coordinates and bridges short occlusion/blur dropouts
+    up to `max_dropout_frames` frames, marking bridged outputs with `interpolated=True`.
+    """
+
+    def __init__(
+        self,
+        fps: float = 10.0,
+        max_dropout_frames: int = 12,
+        process_noise: float = 1.2,
+        measurement_noise: float = 0.4,
+    ):
+        self.dt = 1.0 / max(float(fps), 1.0)
+        self.max_dropout_frames = int(max(1, max_dropout_frames))
+        self._initialized = False
+        self._missed = 0
+        self._process_noise = float(process_noise)
+        self._measurement_noise = float(measurement_noise)
+        self._kf = self._create_filter()
+
+    def _create_filter(self) -> cv2.KalmanFilter:
+        kf = cv2.KalmanFilter(4, 2)
+        dt = self.dt
+        kf.transitionMatrix = np.array(
+            [
+                [1, 0, dt, 0],
+                [0, 1, 0, dt],
+                [0, 0, 1, 0],
+                [0, 0, 0, 1],
+            ],
+            dtype=np.float32,
+        )
+        kf.measurementMatrix = np.array(
+            [
+                [1, 0, 0, 0],
+                [0, 1, 0, 0],
+            ],
+            dtype=np.float32,
+        )
+        kf.processNoiseCov = np.eye(4, dtype=np.float32) * self._process_noise
+        kf.measurementNoiseCov = np.eye(2, dtype=np.float32) * self._measurement_noise
+        kf.errorCovPost = np.eye(4, dtype=np.float32)
+        return kf
+
+    def reset(self) -> None:
+        self._initialized = False
+        self._missed = 0
+        self._kf = self._create_filter()
+
+    def step(
+        self,
+        measured_x: Optional[float],
+        measured_y: Optional[float],
+    ) -> Tuple[Optional[float], Optional[float], float, float, bool]:
+        """
+        Returns (x, y, vx, vy, ball_interpolated).
+        """
+        has_meas = measured_x is not None and measured_y is not None
+        if has_meas:
+            mx = float(measured_x)
+            my = float(measured_y)
+            if not self._initialized:
+                self._kf.statePost = np.array([[mx], [my], [0.0], [0.0]], dtype=np.float32)
+                self._initialized = True
+                self._missed = 0
+                return round(mx, 2), round(my, 2), 0.0, 0.0, False
+            pred = self._kf.predict()
+            meas = np.array([[mx], [my]], dtype=np.float32)
+            est = self._kf.correct(meas)
+            self._missed = 0
+            ex = float(np.clip(est[0, 0], 0.0, PITCH_DIMS.length))
+            ey = float(np.clip(est[1, 0], 0.0, PITCH_DIMS.width))
+            vx = float(est[2, 0]) if abs(float(est[2, 0])) < 35.0 else float(pred[2, 0])
+            vy = float(est[3, 0]) if abs(float(est[3, 0])) < 35.0 else float(pred[3, 0])
+            return round(ex, 2), round(ey, 2), round(vx, 2), round(vy, 2), False
+
+        # Missing measurement: bridge short dropouts via constant-velocity prediction
+        if not self._initialized:
+            return None, None, 0.0, 0.0, False
+        self._missed += 1
+        if self._missed > self.max_dropout_frames:
+            return None, None, 0.0, 0.0, False
+        pred = self._kf.predict()
+        px = float(np.clip(pred[0, 0], 0.0, PITCH_DIMS.length))
+        py = float(np.clip(pred[1, 0], 0.0, PITCH_DIMS.width))
+        vx = float(pred[2, 0])
+        vy = float(pred[3, 0])
+        return round(px, 2), round(py, 2), round(vx, 2), round(vy, 2), True
 
 
 class _SimpleTrackAssociation:
@@ -787,6 +881,7 @@ class VideoTrackerPipeline:
                 max_distance_px=max(60.0, width * 0.08),
                 max_missed=max(4, int(effective_fps * 0.8)),
             )
+            pan_comp = CameraMotionCompensator(max_shift_ratio=0.35)
 
             raw_frames: List[Dict[str, Any]] = []
             track_torso_features: Dict[int, List[np.ndarray]] = {}
@@ -808,6 +903,7 @@ class VideoTrackerPipeline:
                         curr_hist = compute_hsv_hist(frame)
                         if is_scene_cut(prev_hist, curr_hist, threshold=SCENE_CUT_CORREL_THRESHOLD):
                             current_shot_id += 1
+                            pan_comp.reset()
                             # Reset tracker on camera cut so IDs don't jump across angles
                             tracker = _SimpleTrackAssociation(
                                 max_distance_px=max(60.0, width * 0.08),
@@ -818,6 +914,7 @@ class VideoTrackerPipeline:
                         player_boxes, ball_box, _ = detect_players_in_frame(
                             frame, use_yolo=False, detector_fn=active_detector
                         )
+                        cum_dx, cum_dy = pan_comp.update(frame, exclude_boxes=player_boxes)
                         tracked = tracker.update(player_boxes)
 
                         frame_tracks = []
@@ -833,6 +930,7 @@ class VideoTrackerPipeline:
                                 "frame": frame_idx,
                                 "time_s": round(frame_idx / native_fps, 3),
                                 "shot_id": current_shot_id,
+                                "pan_offset": (cum_dx, cum_dy),
                                 "tracks": frame_tracks,
                                 "ball_box": ball_box,
                             }
@@ -929,13 +1027,20 @@ class VideoTrackerPipeline:
             else:
                 cal_info = calibrator.fit_default_trapezoid(width=width, height=height)
 
-            # Project player positions into metric pitch space & build time series for kinematics
+            # Project player positions into metric pitch space with pan compensation & ball Kalman filter
             player_series: Dict[str, List[Tuple[int, float, float]]] = {}
-            ball_series: List[Tuple[int, Optional[float], Optional[float]]] = []
+            ball_kalman = BallKalmanTracker(fps=effective_fps, max_dropout_frames=12)
+            prev_shot_for_ball: Optional[int] = None
             projected_frames_raw: List[Dict[str, Any]] = []
 
             for rf in raw_frames:
                 f_idx = rf["frame"]
+                shot_id = int(rf.get("shot_id", 0))
+                if prev_shot_for_ball is not None and shot_id != prev_shot_for_ball:
+                    ball_kalman.reset()
+                prev_shot_for_ball = shot_id
+                pan_dx, pan_dy = rf.get("pan_offset", (0.0, 0.0))
+
                 pixel_boxes: Dict[str, List[float]] = {}
                 pixel_boxes_norm: Dict[str, List[float]] = {}
                 pos_by_player: Dict[str, Tuple[float, float]] = {}
@@ -943,10 +1048,11 @@ class VideoTrackerPipeline:
                 for tid, box in rf["tracks"]:
                     meta = track_to_player_meta.get(tid)
                     if not meta:
-                        # Unclustered track fallback: keep trackable only if clusters exist
                         continue
                     pid = meta["player_id"]
-                    px, py = calibrator.project_foot_point(box, clamp=True)
+                    u_comp = ((float(box[0]) + float(box[2])) / 2.0) - float(pan_dx)
+                    v_comp = float(box[3]) - float(pan_dy)
+                    px, py = calibrator.project_point(u_comp, v_comp, clamp=True)
                     pos_by_player[pid] = (px, py)
                     player_series.setdefault(pid, []).append((f_idx, px, py))
                     pixel_boxes[pid] = [round(float(v), 1) for v in box]
@@ -957,19 +1063,23 @@ class VideoTrackerPipeline:
                         round(max(0.0, min(1.0, float(box[3]) / max(height, 1))), 4),
                     ]
 
-                bx, by = None, None
+                raw_bx, raw_by = None, None
                 if rf["ball_box"] is not None:
                     bb = rf["ball_box"]
-                    bx, by = calibrator.project_point((bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0, clamp=True)
-                ball_series.append((f_idx, bx, by))
+                    bu_comp = ((float(bb[0]) + float(bb[2])) / 2.0) - float(pan_dx)
+                    bv_comp = ((float(bb[1]) + float(bb[3])) / 2.0) - float(pan_dy)
+                    raw_bx, raw_by = calibrator.project_point(bu_comp, bv_comp, clamp=True)
+                kbx, kby, kbvx, kbvy, b_interp = ball_kalman.step(raw_bx, raw_by)
 
                 projected_frames_raw.append(
                     {
                         "frame": int(f_idx),
                         "time_s": float(rf["time_s"]),
-                        "shot_id": int(rf.get("shot_id", 0)),
+                        "shot_id": shot_id,
                         "pos_by_player": pos_by_player,
-                        "ball_xy": (bx, by),
+                        "ball_xy": (kbx, kby),
+                        "ball_vxy": (kbvx, kbvy),
+                        "ball_interpolated": b_interp,
                         "pixel_boxes": pixel_boxes,
                         "pixel_boxes_norm": pixel_boxes_norm,
                     }
@@ -1010,19 +1120,7 @@ class VideoTrackerPipeline:
                     )
                 player_kin[pid] = kin_map
 
-            # Compute ball velocity where observed
-            ball_vel_map: Dict[int, Tuple[float, float]] = {}
-            for i, (fnum, bx, by) in enumerate(ball_series):
-                if i > 0 and bx is not None and by is not None:
-                    _, pbx, pby = ball_series[i - 1]
-                    if pbx is not None and pby is not None:
-                        bvx = (bx - pbx) * effective_fps
-                        bvy = (by - pby) * effective_fps
-                        ball_vel_map[fnum] = (round(float(bvx), 2), round(float(bvy), 2))
-                        continue
-                ball_vel_map[fnum] = (0.0, 0.0)
-
-            # Assemble MatchDataManager-compatible frames + optional pixel_boxes
+            # Assemble MatchDataManager-compatible frames + optional pixel_boxes & Kalman ball metadata
             frames_out: List[Dict[str, Any]] = []
             for pf in projected_frames_raw:
                 fnum = pf["frame"]
@@ -1049,13 +1147,19 @@ class VideoTrackerPipeline:
                         away_players.append(entry)
 
                 bx, by = pf["ball_xy"]
-                bvx, bvy = ball_vel_map[fnum]
+                bvx, bvy = pf["ball_vxy"]
                 frames_out.append(
                     {
                         "frame": fnum,
                         "time_s": pf["time_s"],
                         "shot_id": pf.get("shot_id", 0),
-                        "ball": {"x": bx, "y": by, "vx": bvx, "vy": bvy},
+                        "ball": {
+                            "x": bx,
+                            "y": by,
+                            "vx": bvx,
+                            "vy": bvy,
+                            "ball_interpolated": bool(pf.get("ball_interpolated", False)),
+                        },
                         "home_players": home_players,
                         "away_players": away_players,
                         "pixel_boxes": pf["pixel_boxes"],
