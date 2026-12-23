@@ -13,6 +13,9 @@ import {
   Play,
   SlidersHorizontal,
   FileDown,
+  Search,
+  ChevronDown,
+  Plus,
 } from 'lucide-react';
 import {
   GoalMistakeAnalysis,
@@ -20,7 +23,7 @@ import {
   TrackingFrame,
   VisualizationLayersConfig,
 } from '../../types/tactical';
-import { VideoUploadJob, VideoUploadStatus } from '../../types/videoUploads';
+import { CandidateMoment, VideoUploadJob, VideoUploadStatus } from '../../types/videoUploads';
 import {
   analyzeVideoJob,
   deleteVideoJob,
@@ -29,6 +32,7 @@ import {
   getVideoSourceUrl,
   listVideoJobs,
   refreshPreviewWindow,
+  scanVideoMoments,
   uploadVideoClip,
 } from '../../services/videoUploadsApi';
 import { fetchGoalMistakes, fetchSequenceTracking } from '../../services/api';
@@ -177,21 +181,29 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
   const [pitchPresetKey, setPitchPresetKey] = useState<string>('full_pitch');
   const [calCornersNorm, setCalCornersNorm] = useState<Array<[number, number]>>([]);
   const [startingAnalysis, setStartingAnalysis] = useState<boolean>(false);
+  const [expectedRunId, setExpectedRunId] = useState<string | null>(null);
+  const [scannedMoments, setScannedMoments] = useState<CandidateMoment[]>([]);
+  const [scanningMoments, setScanningMoments] = useState<boolean>(false);
+  const [scanMessage, setScanMessage] = useState<string | null>(null);
   const miniVideoRef = useRef<HTMLVideoElement | null>(null);
   const previewContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Stage 3: Split-screen mistake analysis state
+  // Stage 3: Split-screen mistake analysis state (strictly locked to Home Team)
   const [trackingFrames, setTrackingFrames] = useState<TrackingFrame[]>([]);
   const [mistakesAnalysis, setMistakesAnalysis] = useState<GoalMistakeAnalysis | null>(null);
   const [analysisLoading, setAnalysisLoading] = useState<boolean>(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
-  const [defendingTeam, setDefendingTeam] = useState<'Home' | 'Away'>('Home');
+  const defendingTeam: 'Home' = 'Home';
   const [currentFrameIndex, setCurrentFrameIndex] = useState<number>(0);
   const [videoTimeS, setVideoTimeS] = useState<number>(0);
   const [showPitchGuides, setShowPitchGuides] = useState<boolean>(false);
   const [activeMistake, setActiveMistake] = useState<GoalMistakeItem | null>(null);
+  const [activeChapterStep, setActiveChapterStep] = useState<number | null>(null);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [exportingPdf, setExportingPdf] = useState<boolean>(false);
+  const [exportDone, setExportDone] = useState<boolean>(false);
+  const [showClipsDrawer, setShowClipsDrawer] = useState<boolean>(false);
+  const [videoRenderBox, setVideoRenderBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const mainVideoRef = useRef<HTMLVideoElement | null>(null);
 
   // Load saved jobs
@@ -227,26 +239,36 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     setPreviewVersion(Date.now());
     setCalCornersNorm([]);
     setAutoCalibration(true);
-    setDefendingTeam('Home');
+    setExpectedRunId(job.analysis_run_id ?? null);
+    setScannedMoments([]);
+    setScanMessage(null);
     setActiveMistake(null);
+    setActiveChapterStep(null);
     setSelectedPlayerId(null);
     setCurrentFrameIndex(0);
+    setShowClipsDrawer(false);
     if (job.status !== 'ready') {
       setTrackingFrames([]);
       setMistakesAnalysis(null);
     }
   }, []);
 
-  // Poll active job status every 1s while processing
+  // Poll active job status every 1s while processing (or waiting for expectedRunId)
   useEffect(() => {
-    if (!activeJob || !PROCESSING_STATUSES.includes(activeJob.status)) return;
+    const waitingForNewRun =
+      !!activeJob &&
+      !!expectedRunId &&
+      activeJob.analysis_run_id !== expectedRunId;
+    if (!activeJob || (!PROCESSING_STATUSES.includes(activeJob.status) && !waitingForNewRun)) {
+      return;
+    }
 
     const timer = window.setInterval(async () => {
       try {
         const fresh = await getVideoJob(activeJob.job_id);
         setActiveJob(fresh);
         setJobs((prev) => prev.map((j) => (j.job_id === fresh.job_id ? fresh : j)));
-        if (fresh.status === 'ready') {
+        if (fresh.status === 'ready' && (!expectedRunId || fresh.analysis_run_id === expectedRunId)) {
           setForceConfigView(false);
         }
       } catch (err) {
@@ -255,11 +277,12 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [activeJob]);
+  }, [activeJob, expectedRunId]);
 
-  // Fetch tracking + mistakes when active job is ready
+  // Fetch tracking + mistakes when active job is ready for the expected run ID
   useEffect(() => {
     if (!activeJob || activeJob.status !== 'ready' || forceConfigView) return;
+    if (expectedRunId && activeJob.analysis_run_id !== expectedRunId) return;
     let cancelled = false;
     setAnalysisLoading(true);
     setAnalysisError(null);
@@ -267,9 +290,10 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     setActiveMistake(null);
 
     const seqId = `vid_${activeJob.job_id}`;
+    const cacheKey = activeJob.analysis_run_id || expectedRunId || String(Date.now());
     Promise.all([
-      fetchSequenceTracking(seqId),
-      fetchGoalMistakes(seqId, defendingTeam),
+      fetchSequenceTracking(seqId, cacheKey),
+      fetchGoalMistakes(seqId, 'Home', cacheKey),
     ])
       .then(([trRes, mRes]) => {
         if (cancelled) return;
@@ -287,7 +311,48 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [activeJob?.job_id, activeJob?.status, forceConfigView, defendingTeam]);
+  }, [activeJob?.job_id, activeJob?.status, activeJob?.analysis_run_id, expectedRunId, forceConfigView]);
+
+  // Measure actual rendered video content rect (handles letterboxing/pillarboxing cleanly)
+  const updateVideoRenderBox = useCallback(() => {
+    const vid = mainVideoRef.current;
+    if (!vid) return;
+    const cw = vid.clientWidth;
+    const ch = vid.clientHeight;
+    const vw = vid.videoWidth;
+    const vh = vid.videoHeight;
+    if (!cw || !ch || !vw || !vh) {
+      setVideoRenderBox(null);
+      return;
+    }
+    const videoAspect = vw / vh;
+    const containerAspect = cw / ch;
+    let rw = cw;
+    let rh = ch;
+    let ox = 0;
+    let oy = 0;
+    if (videoAspect > containerAspect) {
+      rh = cw / videoAspect;
+      oy = (ch - rh) / 2;
+    } else if (videoAspect < containerAspect) {
+      rw = ch * videoAspect;
+      ox = (cw - rw) / 2;
+    }
+    setVideoRenderBox({ left: ox, top: oy, width: rw, height: rh });
+  }, []);
+
+  useEffect(() => {
+    const vid = mainVideoRef.current;
+    if (!vid) return;
+    updateVideoRenderBox();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => updateVideoRenderBox()) : null;
+    if (ro) ro.observe(vid);
+    window.addEventListener('resize', updateVideoRenderBox);
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', updateVideoRenderBox);
+    };
+  }, [activeJob?.job_id, activeJob?.status, forceConfigView, updateVideoRenderBox]);
 
   // Upload handler
   const handleFileUpload = async (file: File) => {
@@ -370,6 +435,44 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     }
   };
 
+  // Scan full video for moments where the selected Home Team is pinned defending
+  const handleScanDefendingMoments = async () => {
+    if (!activeJob) return;
+    setGlobalError(null);
+    setScanMessage(null);
+    setScanningMoments(true);
+    try {
+      const res = await scanVideoMoments(activeJob.job_id, {
+        home_cluster_id: homeClusterId,
+        use_yolo: useYolo,
+      });
+      setScannedMoments(res.moments || []);
+      if (!res.moments || res.moments.length === 0) {
+        setScanMessage('No extended defending segments (>= 4s) found for this team colour.');
+      }
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Failed to scan defending moments.');
+    } finally {
+      setScanningMoments(false);
+    }
+  };
+
+  // Click candidate moment chip -> populate window, goal time, side, and seek mini video
+  const handleApplyMoment = (m: CandidateMoment) => {
+    setClipStartS(m.start_time_s);
+    setClipEndS(m.end_time_s);
+    setGoalTimestampS(m.suggested_goal_time_s);
+    setHomeDefendingSide(m.inferred_home_defending_side);
+    const vid = miniVideoRef.current;
+    if (vid) {
+      try {
+        vid.currentTime = m.start_time_s;
+      } catch {
+        // Ignore seek errors before metadata is loaded
+      }
+    }
+  };
+
   // Trigger backend tracking + goal mistake analysis
   const handleStartAnalysis = async () => {
     if (!activeJob) return;
@@ -388,6 +491,14 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
       setGlobalError('Please click all 4 pitch corners on the preview image, or enable Auto Calibration.');
       return;
     }
+
+    // Immediately clear stale analysis artifacts from any previous run
+    setTrackingFrames([]);
+    setMistakesAnalysis(null);
+    setActiveMistake(null);
+    setSelectedPlayerId(null);
+    setCurrentFrameIndex(0);
+    setExpectedRunId(null);
 
     setStartingAnalysis(true);
     try {
@@ -415,6 +526,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
         sample_fps: 10.0,
         use_yolo: useYolo,
       });
+      setExpectedRunId(updated.analysis_run_id ?? null);
       setActiveJob(updated);
       setJobs((prev) => prev.map((j) => (j.job_id === updated.job_id ? updated : j)));
       setForceConfigView(false);
@@ -498,12 +610,13 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
   const handleExportPdfDossier = async () => {
     if (!activeJob || exportingPdf) return;
     setGlobalError(null);
+    setExportDone(false);
     setExportingPdf(true);
     try {
       const res = await generateTacticalReport({
         report_type: 'goal_mistake_dossier',
         sequence_id: `vid_${activeJob.job_id}`,
-        defending_team: defendingTeam,
+        defending_team: 'Home',
         export_formats: ['pdf', 'html'],
       });
       const pdfUrl = res.export_links?.pdf || getReportPdfUrl(res.report_id);
@@ -515,12 +628,56 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      setExportDone(true);
+      window.setTimeout(() => setExportDone(false), 3000);
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : 'Failed to export PDF dossier.');
     } finally {
       setExportingPdf(false);
     }
   };
+
+  const handleSelectChapter = (
+    step: number,
+    frameNum: number,
+    timeS: number,
+    linkedMistake: GoalMistakeItem | null
+  ) => {
+    setActiveChapterStep(step);
+    if (linkedMistake) {
+      handleSelectMistake(linkedMistake);
+    } else {
+      setActiveMistake(null);
+      handleJumpToFrame(frameNum, timeS);
+    }
+  };
+
+  const handleReSliceAroundCurrent = () => {
+    if (!activeJob) return;
+    const dur = activeJob.video_meta?.duration_s ?? Math.max(videoTimeS + 3, 25);
+    const t = Math.max(0, Math.min(dur, videoTimeS));
+    const newStart = Math.round(Math.max(0, t - 12) * 100) / 100;
+    const newEnd = Math.round(Math.min(dur, Math.max(newStart + 3, t + 3)) * 100) / 100;
+    setClipStartS(newStart);
+    setClipEndS(newEnd);
+    setGoalTimestampS(Math.round(t * 100) / 100);
+    setForceConfigView(true);
+    window.setTimeout(() => {
+      if (miniVideoRef.current) {
+        try {
+          miniVideoRef.current.currentTime = t;
+        } catch {
+          // Ignore seek errors before metadata loads
+        }
+      }
+    }, 150);
+  };
+
+  const selectedHomeCluster = useMemo(() => {
+    if (!activeJob?.clusters?.length) return null;
+    const targetCid = activeJob.home_cluster_id ?? homeClusterId;
+    return activeJob.clusters.find((c) => Number(c.cluster_id) === Number(targetCid)) ?? activeJob.clusters[0];
+  }, [activeJob?.clusters, activeJob?.home_cluster_id, homeClusterId]);
 
   const currentFrame = trackingFrames[currentFrameIndex] || null;
 
@@ -592,19 +749,99 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
           </div>
         </div>
         {showSplitView && activeJob && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 relative">
+            {/* Compact Clips Drawer Trigger */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowClipsDrawer((prev) => !prev)}
+                className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#F0EAE0] border border-[#E5E0D8] text-xs font-bold text-[#171717] transition"
+              >
+                <Video className="w-3.5 h-3.5 text-[#F28C28]" />
+                <span>Clips ({jobs.length})</span>
+                <ChevronDown className={`w-3.5 h-3.5 text-[#525252] transition-transform ${showClipsDrawer ? 'rotate-180' : ''}`} />
+              </button>
+              {showClipsDrawer && (
+                <div className="absolute right-0 mt-2 w-72 bg-white border border-[#E5E0D8] rounded-2xl shadow-xl z-50 p-3 space-y-2">
+                  <div className="flex items-center justify-between px-1 pb-1 border-b border-[#E5E0D8]">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#525252]">Saved Clips</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowClipsDrawer(false);
+                        setActiveJob(null);
+                      }}
+                      className="inline-flex items-center space-x-1 text-[11px] font-bold text-[#F28C28] hover:underline"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>New Clip</span>
+                    </button>
+                  </div>
+                  <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
+                    {jobs.map((job) => (
+                      <div
+                        key={job.job_id}
+                        className={`p-2 rounded-xl border flex items-center justify-between gap-2 ${
+                          job.job_id === activeJob.job_id
+                            ? 'bg-[#FEF3E8] border-[#F28C28]'
+                            : 'bg-[#FAF7F2] border-[#E5E0D8]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => selectJob(job, job.status !== 'ready')}
+                          className="min-w-0 text-left flex-1"
+                        >
+                          <div className="text-xs font-bold text-[#171717] truncate">{job.title}</div>
+                          <div className="text-[10px] font-mono text-[#525252]">
+                            {job.status.toUpperCase()} {job.video_meta ? `• ${job.video_meta.duration_s}s` : ''}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteJob(job.job_id)}
+                          className="p-1 rounded hover:bg-red-50 text-[#525252] hover:text-red-600"
+                          title="Delete clip"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowClipsDrawer(false);
+                setActiveJob(null);
+              }}
+              className="inline-flex items-center space-x-1 px-3 py-2 rounded-xl bg-white hover:bg-[#FAF7F2] border border-[#E5E0D8] text-xs font-bold text-[#171717] transition"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#F28C28]" />
+              <span>New Clip</span>
+            </button>
+
             <button
               type="button"
               disabled={exportingPdf || analysisLoading || !mistakesAnalysis}
               onClick={handleExportPdfDossier}
-              className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-[#171717] hover:bg-[#2a2a2a] disabled:opacity-50 text-[#F5F0E6] text-xs font-bold shadow-sm transition"
+              className={`inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl disabled:opacity-50 text-xs font-bold shadow-sm transition ${
+                exportDone
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-[#171717] hover:bg-[#2a2a2a] text-[#F5F0E6]'
+              }`}
             >
               {exportingPdf ? (
                 <Loader2 className="w-3.5 h-3.5 text-[#F28C28] animate-spin" />
+              ) : exportDone ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-white" />
               ) : (
                 <FileDown className="w-3.5 h-3.5 text-[#F28C28]" />
               )}
-              <span>{exportingPdf ? 'Generating PDF...' : 'Export PDF Report'}</span>
+              <span>{exportingPdf ? 'Generating PDF...' : exportDone ? 'PDF Downloaded' : 'Export PDF Report'}</span>
             </button>
             <button
               type="button"
@@ -643,9 +880,10 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
         </div>
       )}
 
-      {/* Main Grid: Saved Jobs Sidebar + Active Stage */}
+      {/* Main Grid: Collapse sidebar during full-width Step 3 Analysis Stage */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Sidebar: Upload Dropzone & Saved Jobs */}
+        {/* Sidebar: Upload Dropzone & Saved Jobs (hidden in Step 3 ready view for 100% width) */}
+        {!showSplitView && (
         <aside className="lg:col-span-3 space-y-4">
           {/* Upload Card */}
           <div className="bg-white border border-[#E5E0D8] rounded-2xl p-4 shadow-sm space-y-3">
@@ -788,9 +1026,10 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
             )}
           </div>
         </aside>
+        )}
 
         {/* Main Workspace Area */}
-        <section className="lg:col-span-9 space-y-5">
+        <section className={`${showSplitView ? 'lg:col-span-12' : 'lg:col-span-9'} space-y-5`}>
           {/* Empty State */}
           {!activeJob && (
             <div className="bg-white border border-[#E5E0D8] rounded-2xl p-10 text-center shadow-sm space-y-3">
@@ -1054,7 +1293,15 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                             <button
                               key={cluster.cluster_id}
                               type="button"
-                              onClick={() => setHomeClusterId(cid)}
+                              onClick={() => {
+                                if (cid !== homeClusterId) {
+                                  setHomeClusterId(cid);
+                                  // Auto-flip suggested defending goal so newly selected Home Team defends its opposite end
+                                  setHomeDefendingSide((prev) => (prev === 'left' ? 'right' : 'left'));
+                                  setScannedMoments([]);
+                                  setScanMessage(null);
+                                }
+                              }}
                               className={`p-3 rounded-xl border text-left flex items-center justify-between transition ${
                                 isHome
                                   ? 'bg-[#FEF3E8] border-[#F28C28] ring-1 ring-[#F28C28]/40 shadow-sm'
@@ -1090,6 +1337,65 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                       </div>
                     )}
                   </div>
+
+                  {/* Multi-Minute Team-Specific Moment Scanner */}
+                  {activeJob.clusters.length >= 2 && (
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        disabled={scanningMoments}
+                        onClick={handleScanDefendingMoments}
+                        className="w-full inline-flex items-center justify-center space-x-2 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#FEF3E8] border border-[#E5E0D8] hover:border-[#F28C28] disabled:opacity-60 text-xs font-extrabold text-[#171717] transition"
+                      >
+                        {scanningMoments ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 text-[#F28C28] animate-spin" />
+                            <span>Scanning video for Home defending moments...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Search className="w-3.5 h-3.5 text-[#F28C28]" />
+                            <span>Find Moments Where Home Defends</span>
+                          </>
+                        )}
+                      </button>
+
+                      {scanMessage && (
+                        <p className="text-[11px] text-[#525252] px-1">{scanMessage}</p>
+                      )}
+
+                      {scannedMoments.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {scannedMoments.map((m) => {
+                            const isPicked =
+                              Math.abs(clipStartS - m.start_time_s) < 0.2 &&
+                              Math.abs(clipEndS - m.end_time_s) < 0.2;
+                            return (
+                              <button
+                                key={m.moment_id}
+                                type="button"
+                                onClick={() => handleApplyMoment(m)}
+                                title={`${m.label} (pressure ${m.pressure_score.toFixed(0)}/100)`}
+                                className={`px-2.5 py-1.5 rounded-lg border text-[10px] font-bold transition text-left ${
+                                  isPicked
+                                    ? 'bg-[#171717] text-[#F5F0E6] border-[#171717]'
+                                    : 'bg-white hover:bg-[#FEF3E8] text-[#171717] border-[#E5E0D8] hover:border-[#F28C28]'
+                                }`}
+                              >
+                                <span className="font-mono">{m.timestamp_range_label}</span>
+                                <span className={isPicked ? 'text-[#FCD8B3] ml-1.5' : 'text-[#C8640C] ml-1.5'}>
+                                  • {m.inferred_home_defending_side === 'left' ? 'Left Goal' : 'Right Goal'}
+                                </span>
+                                <span className={isPicked ? 'text-[#A39E93] ml-1.5' : 'text-[#525252] ml-1.5'}>
+                                  ({m.pressure_score.toFixed(0)})
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Home Defending Goal Toggle */}
                   <div className="space-y-2">
@@ -1275,6 +1581,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                       src={getVideoSourceUrl(activeJob.job_id)}
                       controls
                       onLoadedMetadata={(e) => {
+                        updateVideoRenderBox();
                         const targetStart = activeJob.clip_window?.start_time_s ?? trackingFrames[0]?.time_s;
                         if (targetStart !== undefined && targetStart > 0) {
                           try {
@@ -1286,35 +1593,54 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                       }}
                       onTimeUpdate={handleMainVideoTimeUpdate}
                       onSeeked={handleMainVideoTimeUpdate}
-                      className="w-full h-auto block"
+                      className="w-full h-auto block max-h-[540px] object-contain mx-auto"
                     />
-                    {/* Video Sync Guard Banner when outside analyzed clip window */}
+                    {/* Non-blocking bottom-aligned bar when outside analyzed clip window */}
                     {isOutsideAnalyzedWindow && analyzedWindow && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/20 pointer-events-none">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const vid = mainVideoRef.current;
-                            if (vid) {
-                              vid.currentTime = analyzedWindow.start_time_s;
-                              setVideoTimeS(analyzedWindow.start_time_s);
-                            }
-                          }}
-                          className="pointer-events-auto inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-full bg-[#171717]/90 hover:bg-[#171717] text-[#F5F0E6] border border-[#F28C28] text-xs font-bold shadow-lg transition"
-                        >
-                          <span>
-                            Outside analyzed clip ({formatMatchTime(analyzedWindow.start_time_s)}–{formatMatchTime(analyzedWindow.end_time_s)})
-                          </span>
-                          <span className="text-[#F28C28]">• Jump to clip</span>
-                        </button>
+                      <div className="absolute bottom-12 inset-x-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#171717]/88 backdrop-blur-sm border border-[#F28C28]/70 shadow-lg pointer-events-auto">
+                        <span className="text-[11px] font-medium text-[#F5F0E6]">
+                          Outside analyzed clip ({formatMatchTime(analyzedWindow.start_time_s)}–{formatMatchTime(analyzedWindow.end_time_s)})
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const vid = mainVideoRef.current;
+                              if (vid) {
+                                vid.currentTime = analyzedWindow.start_time_s;
+                                setVideoTimeS(analyzedWindow.start_time_s);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[#F5F0E6] text-[10px] font-bold transition"
+                          >
+                            Jump to Analyzed Clip ({formatMatchTime(analyzedWindow.start_time_s)}–{formatMatchTime(analyzedWindow.end_time_s)})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleReSliceAroundCurrent}
+                            className="px-2.5 py-1 rounded-lg bg-[#F28C28] hover:bg-[#E07B18] text-white text-[10px] font-bold transition"
+                          >
+                            Analyze Around Current Time ({formatMatchTime(videoTimeS)})
+                          </button>
+                        </div>
                       </div>
                     )}
-                    {/* Aligned Bounding Box Overlay (hidden when outside analyzed clip window) */}
+                    {/* Letterbox-locked SVG Bounding Box Overlay + Culprit Spotlight */}
                     {!isOutsideAnalyzedWindow && currentFrame?.pixel_boxes_norm && (
                       <svg
                         viewBox="0 0 1 1"
                         preserveAspectRatio="none"
-                        className="absolute inset-0 w-full h-full pointer-events-none"
+                        className="absolute pointer-events-none"
+                        style={
+                          videoRenderBox
+                            ? {
+                                left: videoRenderBox.left,
+                                top: videoRenderBox.top,
+                                width: videoRenderBox.width,
+                                height: videoRenderBox.height,
+                              }
+                            : { inset: 0, width: '100%', height: '100%' }
+                        }
                       >
                         {Object.entries(currentFrame.pixel_boxes_norm).map(([pid, box]) => {
                           if (!box || box.length < 4) return null;
@@ -1323,49 +1649,130 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                           const isCulprit = culpritIds.has(pid);
                           const jersey = pid.split('_').pop() || '';
                           const shortTag = `${isHome ? 'H' : 'A'}${jersey}`;
-                          const stroke = isCulprit ? '#ef4444' : isHome ? '#3b82f6' : '#f87171';
-                          const strokeWidth = isCulprit ? 0.008 : 0.003;
+                          const cx = (x1 + x2) / 2;
+                          const cy = (y1 + y2) / 2;
+                          const stroke = isCulprit ? '#ef4444' : isHome ? (selectedHomeCluster?.hex_color || '#3b82f6') : '#94a3b8';
+                          const strokeWidth = isCulprit ? 0.0085 : 0.0028;
 
                           return (
                             <g key={pid}>
+                              {isCulprit && (
+                                <ellipse
+                                  cx={cx}
+                                  cy={cy}
+                                  rx={Math.max(0.032, (x2 - x1) * 0.9)}
+                                  ry={Math.max(0.055, (y2 - y1) * 0.72)}
+                                  fill="rgba(239, 68, 68, 0.18)"
+                                  stroke="#ef4444"
+                                  strokeWidth="0.004"
+                                  strokeDasharray="0.012,0.008"
+                                  className="animate-pulse"
+                                />
+                              )}
                               <rect
                                 x={x1}
                                 y={y1}
                                 width={Math.max(0.005, x2 - x1)}
                                 height={Math.max(0.005, y2 - y1)}
-                                fill={isCulprit ? 'rgba(239, 68, 68, 0.22)' : 'none'}
+                                fill={isCulprit ? 'rgba(239, 68, 68, 0.24)' : 'none'}
                                 stroke={stroke}
                                 strokeWidth={strokeWidth}
                                 className={isCulprit ? 'animate-pulse' : undefined}
                               />
-                              <g>
-                                <rect
-                                  x={x1}
-                                  y={Math.max(0, y1 - 0.032)}
-                                  width={0.036}
-                                  height={0.028}
-                                  rx={0.006}
-                                  fill={isCulprit ? '#ef4444' : isHome ? '#1d4ed8' : '#171717'}
-                                  opacity={isCulprit ? 0.96 : 0.78}
-                                />
-                                <text
-                                  x={x1 + 0.018}
-                                  y={Math.max(0.02, y1 - 0.011)}
-                                  fill="#ffffff"
-                                  fontSize="0.019"
-                                  fontWeight="bold"
-                                  fontFamily="monospace"
-                                  textAnchor="middle"
-                                >
-                                  {shortTag}
-                                </text>
-                              </g>
+                              {isCulprit ? (
+                                <g>
+                                  <rect
+                                    x={Math.max(0.005, Math.min(0.79, cx - 0.1))}
+                                    y={Math.max(0.008, y1 - 0.052)}
+                                    width={0.2}
+                                    height={0.04}
+                                    rx={0.008}
+                                    fill="#171717"
+                                    stroke="#ef4444"
+                                    strokeWidth="0.003"
+                                  />
+                                  <text
+                                    x={Math.max(0.105, Math.min(0.89, cx))}
+                                    y={Math.max(0.034, y1 - 0.025)}
+                                    fill="#F5F0E6"
+                                    fontSize="0.021"
+                                    fontWeight="bold"
+                                    fontFamily="sans-serif"
+                                    textAnchor="middle"
+                                  >
+                                    {`KEY ERROR • Home #${jersey}`}
+                                  </text>
+                                </g>
+                              ) : (
+                                <g>
+                                  <rect
+                                    x={x1}
+                                    y={Math.max(0, y1 - 0.032)}
+                                    width={0.038}
+                                    height={0.028}
+                                    rx={0.006}
+                                    fill={isHome ? '#1d4ed8' : '#171717'}
+                                    opacity={0.78}
+                                  />
+                                  <text
+                                    x={x1 + 0.019}
+                                    y={Math.max(0.02, y1 - 0.011)}
+                                    fill="#ffffff"
+                                    fontSize="0.018"
+                                    fontWeight="bold"
+                                    fontFamily="monospace"
+                                    textAnchor="middle"
+                                  >
+                                    {shortTag}
+                                  </text>
+                                </g>
+                              )}
                             </g>
                           );
                         })}
                       </svg>
                     )}
                   </div>
+
+                  {/* Interactive Mistake Pin Bar (Key Moments Strip) directly below video */}
+                  {mistakesAnalysis?.simple_summary?.story_chapters?.length ? (
+                    <div className="pt-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {mistakesAnalysis.simple_summary.story_chapters.map((ch) => {
+                          const linkedMistake = ch.highlight_mistake_type
+                            ? mistakesAnalysis.mistakes.find((m) => m.mistake_type === ch.highlight_mistake_type) ?? null
+                            : null;
+                          const isActive = activeChapterStep === ch.step;
+                          const shortLabel = ch.title.replace(/^\d+\.\s*/, '');
+                          const pinLabels = ['Setup', 'Key Mistake', 'Scorer Free', 'Ghost Fix'];
+                          const label = pinLabels[ch.step - 1] || shortLabel;
+
+                          return (
+                            <button
+                              key={`pin-${ch.step}`}
+                              type="button"
+                              onClick={() => handleSelectChapter(ch.step, ch.frame, ch.time_s, linkedMistake)}
+                              className={`flex-1 min-w-[115px] inline-flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition ${
+                                isActive
+                                  ? 'bg-[#171717] text-[#F5F0E6] border-[#F28C28] shadow-sm'
+                                  : 'bg-[#FAF7F2] hover:bg-[#FEF3E8] text-[#171717] border-[#E5E0D8] hover:border-[#F28C28]'
+                              }`}
+                            >
+                              <span className="inline-flex items-center space-x-1.5 truncate">
+                                <span className={`font-mono text-[10px] ${isActive ? 'text-[#F28C28]' : 'text-[#C8640C]'}`}>
+                                  {String(ch.step).padStart(2, '0')}
+                                </span>
+                                <span className="truncate">{label}</span>
+                              </span>
+                              <span className={`font-mono text-[10px] shrink-0 ${isActive ? 'text-[#FCD8B3]' : 'text-[#525252]'}`}>
+                                {ch.time_label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
 
                 {/* Right Pane: TacticalPitch with Active Culprit & Ghost Fix */}
@@ -1411,19 +1818,21 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                   analysis={mistakesAnalysis}
                   loading={analysisLoading}
                   error={analysisError}
-                  defendingTeam={defendingTeam}
+                  defendingTeam="Home"
+                  lockDefendingTeam={true}
+                  homeJerseyHex={selectedHomeCluster?.hex_color}
                   sequenceId={`vid_${activeJob.job_id}`}
-                  sequenceDefendingTeam={activeJob.defending_team}
-                  onChangeDefendingTeam={(team) => {
-                    if (team === defendingTeam) return;
-                    setActiveMistake(null);
-                    setSelectedPlayerId(null);
-                    setDefendingTeam(team);
-                  }}
+                  sequenceDefendingTeam="Home"
+                  activeChapterStep={activeChapterStep}
+                  onSelectChapter={handleSelectChapter}
+                  onChangeDefendingTeam={() => {}}
                   activeMistake={activeMistake}
                   onSelectMistake={handleSelectMistake}
                   onJumpToFrame={handleJumpToFrame}
-                  onClearMistake={() => setActiveMistake(null)}
+                  onClearMistake={() => {
+                    setActiveMistake(null);
+                    setActiveChapterStep(null);
+                  }}
                 />
               </div>
             </div>

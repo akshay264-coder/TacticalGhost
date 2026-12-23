@@ -206,25 +206,59 @@ def cluster_jersey_colors(
     return clusters
 
 
+def resolve_team_lab_centers(
+    clusters: Sequence[Dict[str, Any]],
+    home_cluster_id: int = 0,
+) -> Tuple[Optional[List[float]], Optional[List[float]]]:
+    """
+    Extracts exact CIE Lab centers for (home, away) from preview clusters.
+    Returns (home_lab_center, away_lab_center).
+    """
+    if not clusters:
+        return None, None
+    home_cid = int(home_cluster_id)
+    home_c = next((c for c in clusters if int(c.get("cluster_id", -1)) == home_cid), None)
+    away_c = next((c for c in clusters if int(c.get("cluster_id", -1)) != home_cid), None)
+    home_lab = [float(v) for v in home_c["lab_center"]] if home_c and home_c.get("lab_center") else None
+    away_lab = [float(v) for v in away_c["lab_center"]] if away_c and away_c.get("lab_center") else None
+    return home_lab, away_lab
+
+
 def assign_track_teams(
     track_torso_features: Dict[int, Union[np.ndarray, Sequence[np.ndarray], Sequence[float]]],
     clusters: Sequence[Dict[str, Any]],
     home_cluster_id: int = 0,
+    home_lab_center: Optional[Sequence[float]] = None,
+    away_lab_center: Optional[Sequence[float]] = None,
 ) -> Dict[int, Dict[str, Any]]:
     """
-    Assigns each `track_id` to cluster 0 or 1 (and maps to 'Home'/'Away' using
-    `home_cluster_id`) based on nearest Lab centroid distance.
+    Assigns each `track_id` to 'Home' or 'Away' by nearest CIE Lab distance.
+
+    When `home_lab_center` and `away_lab_center` are provided, assignment is locked
+    directly to the exact jersey colours selected by the user during preview (never
+    re-fitting arbitrary K-Means 0/1 IDs). Otherwise falls back to `clusters`.
 
     Accepts either a single Lab 3-vector per track or a sequence of per-frame Lab
     vectors per track (reduced via median for temporal robustness).
     """
-    if not clusters or not track_torso_features:
+    if not track_torso_features:
         return {}
 
-    centers = [
-        (int(c["cluster_id"]), np.asarray(c["lab_center"], dtype=np.float32))
-        for c in clusters
-    ]
+    home_cid = int(home_cluster_id)
+    away_cid = 1 - home_cid if home_cid in (0, 1) else 0
+
+    if home_lab_center is not None and away_lab_center is not None:
+        centers: List[Tuple[int, np.ndarray]] = [
+            (home_cid, np.asarray(home_lab_center, dtype=np.float32)),
+            (away_cid, np.asarray(away_lab_center, dtype=np.float32)),
+        ]
+    elif clusters:
+        centers = [
+            (int(c["cluster_id"]), np.asarray(c["lab_center"], dtype=np.float32))
+            for c in clusters
+        ]
+    else:
+        return {}
 
     assignments: Dict[int, Dict[str, Any]] = {}
     for track_id, raw_feat in track_torso_features.items():

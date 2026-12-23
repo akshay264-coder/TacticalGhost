@@ -1,4 +1,10 @@
-import { AnalyzeVideoPayload, PreviewWindowPayload, VideoUploadJob } from '../types/videoUploads';
+import {
+  AnalyzeVideoPayload,
+  PreviewWindowPayload,
+  ScanMomentsPayload,
+  ScanMomentsResponse,
+  VideoUploadJob,
+} from '../types/videoUploads';
 
 const BASE_URL = '/api/video-uploads';
 
@@ -65,6 +71,29 @@ export async function refreshPreviewWindow(
   if (!res.ok) {
     const errText = await res.text().catch(() => 'Preview refresh failed');
     let msg = `Failed to detect teams on selected window (${res.status})`;
+    try {
+      const parsed = JSON.parse(errText);
+      if (parsed?.detail) msg = parsed.detail;
+    } catch {
+      if (errText) msg = errText;
+    }
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+export async function scanVideoMoments(
+  jobId: string,
+  payload: ScanMomentsPayload
+): Promise<ScanMomentsResponse> {
+  const res = await fetch(`${BASE_URL}/jobs/${encodeURIComponent(jobId)}/scan-moments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => 'Moment scan failed');
+    let msg = `Failed to scan moments (${res.status})`;
     try {
       const parsed = JSON.parse(errText);
       if (parsed?.detail) msg = parsed.detail;

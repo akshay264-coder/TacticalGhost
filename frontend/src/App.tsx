@@ -63,7 +63,6 @@ import {
   FileText,
   LayoutDashboard,
   Activity,
-  Film,
   Video,
   BarChart3
 } from 'lucide-react';
@@ -425,152 +424,141 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#F5F0E6] text-[#171717] flex flex-col font-sans">
       {/* Top Header */}
-      <header className="bg-white/95 border-b border-[#E5E0D8] px-4 sm:px-6 py-2.5 flex items-center justify-between sticky top-0 z-40 backdrop-blur shadow-sm">
-        <div className="flex items-center space-x-3 sm:space-x-4">
-          <div className="flex items-center space-x-2.5 cursor-pointer" onClick={() => setAppMode('dashboard')}>
-            <div className="w-8 h-8 rounded-lg bg-[#F28C28] flex items-center justify-center font-black text-white text-base shadow-sm">
+      <header className="bg-white/95 border-b border-[#E5E0D8] px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 sticky top-0 z-40 backdrop-blur shadow-sm">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0 flex-1">
+          <div className="flex items-center space-x-2 cursor-pointer shrink-0" onClick={() => setAppMode('dashboard')}>
+            <div className="w-8 h-8 rounded-lg bg-[#F28C28] flex items-center justify-center font-black text-white text-sm shadow-sm">
               TG
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h1 className="font-extrabold text-base sm:text-lg text-[#171717] tracking-tight">TacticalGhost</h1>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-[#FEF3E8] text-[#F28C28] border border-[#FCD8B3] flex items-center space-x-1">
+                <h1 className="font-extrabold text-base text-[#171717] tracking-tight whitespace-nowrap">TacticalGhost</h1>
+                <span className="hidden 2xl:inline-flex text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-[#FEF3E8] text-[#F28C28] border border-[#FCD8B3] items-center space-x-1 whitespace-nowrap">
                   <span>Portfolio Edition</span>
                 </span>
               </div>
-              <p className="text-[11px] text-[#525252] font-medium hidden sm:block">See the game beyond the ball.</p>
+              <p className="text-[10px] text-[#525252] font-medium hidden 2xl:block whitespace-nowrap">See the game beyond the ball.</p>
             </div>
           </div>
 
-          {/* Mode Switcher */}
-          <nav className="flex items-center rounded-xl bg-[#FAF7F2] p-1 border border-[#E5E0D8] overflow-x-auto max-w-[calc(100vw-220px)] scrollbar-none">
+          {/* Mode Switcher — zero clipping at 1280px–1440px */}
+          <nav className="flex flex-wrap items-center gap-0.5 rounded-xl bg-[#FAF7F2] p-1 border border-[#E5E0D8]">
             <button
               onClick={() => setAppMode('dashboard')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
+              className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center space-x-1 whitespace-nowrap ${
                 appMode === 'dashboard'
                   ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
                   : 'text-[#525252] hover:text-[#171717]'
               }`}
             >
-              <LayoutDashboard className={`w-3.5 h-3.5 ${appMode === 'dashboard' ? 'text-[#F28C28]' : ''}`} />
+              <LayoutDashboard className={`w-3.5 h-3.5 shrink-0 ${appMode === 'dashboard' ? 'text-[#F28C28]' : ''}`} />
               <span>Overview</span>
             </button>
             <button
-              onClick={() => setAppMode('video')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
-                appMode === 'video'
-                  ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
-                  : 'text-[#525252] hover:text-[#171717]'
-              }`}
-            >
-              <Film className={`w-3.5 h-3.5 ${appMode === 'video' ? 'text-[#F28C28]' : ''}`} />
-              <span>Video Analysis</span>
-            </button>
-            <button
-              onClick={() => setAppMode('video-lab')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
-                appMode === 'video-lab'
-                  ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
-                  : 'text-[#525252] hover:text-[#171717]'
-              }`}
-            >
-              <Video className={`w-3.5 h-3.5 ${appMode === 'video-lab' ? 'text-[#F28C28]' : ''}`} />
-              <span>Video Lab</span>
-            </button>
-            <button
-              onClick={() => setAppMode('cross-goal')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
-                appMode === 'cross-goal'
-                  ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
-                  : 'text-[#525252] hover:text-[#171717]'
-              }`}
-            >
-              <BarChart3 className={`w-3.5 h-3.5 ${appMode === 'cross-goal' ? 'text-[#F28C28]' : ''}`} />
-              <span>Cross-Goal</span>
-            </button>
-            <button
               onClick={() => setAppMode('single')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
+              className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center space-x-1 whitespace-nowrap ${
                 appMode === 'single'
                   ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
                   : 'text-[#525252] hover:text-[#171717]'
               }`}
             >
-              <Activity className={`w-3.5 h-3.5 ${appMode === 'single' ? 'text-[#F28C28]' : ''}`} />
-              <span>Match Pitch</span>
+              <Activity className={`w-3.5 h-3.5 shrink-0 ${appMode === 'single' ? 'text-[#F28C28]' : ''}`} />
+              <span>Pitch</span>
             </button>
             <button
               onClick={() => setAppMode('comparison')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
+              className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center space-x-1 whitespace-nowrap ${
                 appMode === 'comparison'
                   ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
                   : 'text-[#525252] hover:text-[#171717]'
               }`}
             >
-              <GitCompare className={`w-3.5 h-3.5 ${appMode === 'comparison' ? 'text-[#F28C28]' : ''}`} />
-              <span>Comparison</span>
+              <GitCompare className={`w-3.5 h-3.5 shrink-0 ${appMode === 'comparison' ? 'text-[#F28C28]' : ''}`} />
+              <span>Compare</span>
             </button>
             <button
               onClick={() => setAppMode('patterns')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
+              className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center space-x-1 whitespace-nowrap ${
                 appMode === 'patterns'
                   ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
                   : 'text-[#525252] hover:text-[#171717]'
               }`}
             >
-              <Sparkles className={`w-3.5 h-3.5 ${appMode === 'patterns' ? 'text-[#F28C28]' : ''}`} />
+              <Sparkles className={`w-3.5 h-3.5 shrink-0 ${appMode === 'patterns' ? 'text-[#F28C28]' : ''}`} />
               <span>Patterns</span>
             </button>
             <button
               onClick={() => setAppMode('opponent')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
+              className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center space-x-1 whitespace-nowrap ${
                 appMode === 'opponent'
                   ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
                   : 'text-[#525252] hover:text-[#171717]'
               }`}
             >
-              <Compass className={`w-3.5 h-3.5 ${appMode === 'opponent' ? 'text-[#F28C28]' : ''}`} />
+              <Compass className={`w-3.5 h-3.5 shrink-0 ${appMode === 'opponent' ? 'text-[#F28C28]' : ''}`} />
               <span>Opponent</span>
             </button>
             <button
               onClick={() => setAppMode('scouting')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
+              className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center space-x-1 whitespace-nowrap ${
                 appMode === 'scouting'
                   ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
                   : 'text-[#525252] hover:text-[#171717]'
               }`}
             >
-              <Users className={`w-3.5 h-3.5 ${appMode === 'scouting' ? 'text-[#F28C28]' : ''}`} />
+              <Users className={`w-3.5 h-3.5 shrink-0 ${appMode === 'scouting' ? 'text-[#F28C28]' : ''}`} />
               <span>Scouting</span>
             </button>
             <button
               onClick={() => setAppMode('coach')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
+              className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center space-x-1 whitespace-nowrap ${
                 appMode === 'coach'
                   ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
                   : 'text-[#525252] hover:text-[#171717]'
               }`}
             >
-              <BrainCircuit className={`w-3.5 h-3.5 ${appMode === 'coach' ? 'text-[#F28C28]' : ''}`} />
-              <span>Coach Decision</span>
+              <BrainCircuit className={`w-3.5 h-3.5 shrink-0 ${appMode === 'coach' ? 'text-[#F28C28]' : ''}`} />
+              <span>Coach</span>
+            </button>
+            <button
+              onClick={() => setAppMode('video-lab')}
+              className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center space-x-1 whitespace-nowrap ${
+                appMode === 'video-lab'
+                  ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
+                  : 'text-[#525252] hover:text-[#171717]'
+              }`}
+            >
+              <Video className={`w-3.5 h-3.5 shrink-0 ${appMode === 'video-lab' ? 'text-[#F28C28]' : ''}`} />
+              <span>Video Lab</span>
+            </button>
+            <button
+              onClick={() => setAppMode('cross-goal')}
+              className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center space-x-1 whitespace-nowrap ${
+                appMode === 'cross-goal'
+                  ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
+                  : 'text-[#525252] hover:text-[#171717]'
+              }`}
+            >
+              <BarChart3 className={`w-3.5 h-3.5 shrink-0 ${appMode === 'cross-goal' ? 'text-[#F28C28]' : ''}`} />
+              <span>Cross-Goal</span>
             </button>
             <button
               onClick={() => setAppMode('reports')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap ${
+              className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center space-x-1 whitespace-nowrap ${
                 appMode === 'reports'
                   ? 'bg-white text-[#171717] shadow-sm border border-[#E5E0D8]'
                   : 'text-[#525252] hover:text-[#171717]'
               }`}
             >
-              <FileText className={`w-3.5 h-3.5 ${appMode === 'reports' ? 'text-[#F28C28]' : ''}`} />
-              <span>Reporting</span>
+              <FileText className={`w-3.5 h-3.5 shrink-0 ${appMode === 'reports' ? 'text-[#F28C28]' : ''}`} />
+              <span>Reports</span>
             </button>
           </nav>
         </div>
 
-        {/* Live HUD Quick Indicators */}
+        {/* Live HUD Quick Indicators (shown on ultra-wide viewports so 1280px–1440px navbar never crowds) */}
         {currentFrame && (
-          <div className="hidden xl:flex items-center space-x-4 text-xs font-mono bg-[#FAF7F2] px-3 py-1 rounded-lg border border-[#E5E0D8]">
+          <div className="hidden 2xl:flex items-center space-x-3 text-xs font-mono bg-[#FAF7F2] px-3 py-1 rounded-lg border border-[#E5E0D8] shrink-0">
             <div>
               <span className="text-[#525252] text-[9px] block uppercase font-sans">Pitch Control</span>
               <span className="text-blue-600 font-bold">{pitchControlSurface?.home_pitch_control_pct ?? 50}%</span>

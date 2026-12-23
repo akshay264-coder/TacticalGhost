@@ -22,6 +22,15 @@ data_managers: Dict[str, MatchDataManager] = {
 data_manager = data_managers["metrica_game_1"]
 
 
+# Optional in-memory cache for video sequence metadata (always evicted on re-analyze)
+_video_sequence_cache: Dict[str, Any] = {}
+
+
+def evict_sequence_cache(sequence_id: str) -> None:
+    """Evicts any cached tracking or metadata entries for `sequence_id`."""
+    _video_sequence_cache.pop(sequence_id, None)
+
+
 def get_sequence_and_manager(sequence_id: str) -> Tuple[Dict[str, Any], Any]:
     """
     Resolves a curated sequence ID across all registered MatchDataManagers

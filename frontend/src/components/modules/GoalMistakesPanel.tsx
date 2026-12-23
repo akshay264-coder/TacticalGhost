@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { GoalMistakeAnalysis, GoalMistakeItem } from '../../types/tactical';
-import { AlertTriangle, ShieldAlert, Loader2, X, Ghost, Info, CheckCircle2, PlayCircle, Users, TrendingUp, Route, Sparkles, BarChart3, FileDown } from 'lucide-react';
+import { AlertTriangle, ShieldAlert, Loader2, X, Ghost, Info, CheckCircle2, PlayCircle, Users, TrendingUp, Route, Sparkles, BarChart3, FileDown, AlertOctagon, Zap, ShieldCheck, ArrowRight } from 'lucide-react';
 import { generateTacticalReport, getReportPdfUrl } from '../../services/reportingApi';
 
 export function formatMatchTime(seconds: number | null | undefined): string {
@@ -20,8 +20,12 @@ interface GoalMistakesPanelProps {
   loading: boolean;
   error: string | null;
   defendingTeam: 'Home' | 'Away';
+  lockDefendingTeam?: boolean;
+  homeJerseyHex?: string;
   sequenceId?: string;
   sequenceDefendingTeam?: 'Home' | 'Away';
+  activeChapterStep?: number | null;
+  onSelectChapter?: (step: number, frame: number, timeS: number, linkedMistake: GoalMistakeItem | null) => void;
   onChangeDefendingTeam: (team: 'Home' | 'Away') => void;
   activeMistake: GoalMistakeItem | null;
   onSelectMistake: (mistake: GoalMistakeItem) => void;
@@ -56,8 +60,12 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
   loading,
   error,
   defendingTeam,
+  lockDefendingTeam = false,
+  homeJerseyHex,
   sequenceId,
   sequenceDefendingTeam,
+  activeChapterStep = null,
+  onSelectChapter,
   onChangeDefendingTeam,
   activeMistake,
   onSelectMistake,
@@ -65,21 +73,25 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
   onClearMistake,
 }) => {
   const isAnalyzingAttackingTeam =
-    sequenceDefendingTeam !== undefined && defendingTeam !== sequenceDefendingTeam;
+    !lockDefendingTeam &&
+    sequenceDefendingTeam !== undefined &&
+    defendingTeam !== sequenceDefendingTeam;
 
   const [viewMode, setViewMode] = useState<'simple' | 'pro'>('simple');
   const [exportingPdf, setExportingPdf] = useState<boolean>(false);
+  const [exportDone, setExportDone] = useState<boolean>(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
   const handleExportPdf = async () => {
     if (!sequenceId || exportingPdf) return;
     setExportError(null);
+    setExportDone(false);
     setExportingPdf(true);
     try {
       const res = await generateTacticalReport({
         report_type: 'goal_mistake_dossier',
         sequence_id: sequenceId,
-        defending_team: defendingTeam,
+        defending_team: lockDefendingTeam ? 'Home' : defendingTeam,
         export_formats: ['pdf', 'html'],
       });
       const pdfUrl = res.export_links?.pdf || getReportPdfUrl(res.report_id);
@@ -91,6 +103,8 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      setExportDone(true);
+      window.setTimeout(() => setExportDone(false), 3000);
     } catch (err) {
       setExportError(err instanceof Error ? err.message : 'PDF export failed.');
     } finally {
@@ -161,41 +175,59 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
               type="button"
               disabled={exportingPdf || loading || !analysis}
               onClick={handleExportPdf}
-              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-[#171717] hover:bg-[#2a2a2a] disabled:opacity-50 text-[#F5F0E6] text-[11px] font-bold transition shadow-sm"
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold transition shadow-sm disabled:opacity-50 ${
+                exportDone
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-[#171717] hover:bg-[#2a2a2a] text-[#F5F0E6]'
+              }`}
               title="Generate and download Goal Mistake PDF dossier"
             >
               {exportingPdf ? (
                 <Loader2 className="w-3.5 h-3.5 text-[#F28C28] animate-spin" />
+              ) : exportDone ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-white" />
               ) : (
                 <FileDown className="w-3.5 h-3.5 text-[#F28C28]" />
               )}
-              <span>{exportingPdf ? 'Generating...' : 'Export PDF Report'}</span>
+              <span>{exportingPdf ? 'Generating...' : exportDone ? 'PDF Downloaded' : 'Export PDF Report'}</span>
             </button>
           )}
-          <div className="inline-flex items-center space-x-1.5 bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#525252] px-1.5">
-              Defending
-            </span>
-            <div className="inline-flex rounded-lg bg-white border border-[#E5E0D8] p-0.5">
-              {(['Home', 'Away'] as const).map((team) => {
-                const isActive = defendingTeam === team;
-                return (
-                  <button
-                    key={team}
-                    type="button"
-                    onClick={() => onChangeDefendingTeam(team)}
-                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold transition ${
-                      isActive
-                        ? 'bg-[#F28C28] text-white shadow-sm'
-                        : 'text-[#525252] hover:text-[#171717]'
-                    }`}
-                  >
-                    {team}
-                  </button>
-                );
-              })}
+          {lockDefendingTeam ? (
+            <div className="inline-flex items-center space-x-2 bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl px-2.5 py-1.5">
+              <span
+                className="w-3 h-3 rounded-full border border-black/20 shrink-0"
+                style={{ backgroundColor: homeJerseyHex || '#3b82f6' }}
+              />
+              <span className="text-[11px] font-bold text-[#171717] whitespace-nowrap">
+                Defending: Home Team
+              </span>
             </div>
-          </div>
+          ) : (
+            <div className="inline-flex items-center space-x-1.5 bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#525252] px-1.5">
+                Defending
+              </span>
+              <div className="inline-flex rounded-lg bg-white border border-[#E5E0D8] p-0.5">
+                {(['Home', 'Away'] as const).map((team) => {
+                  const isActive = defendingTeam === team;
+                  return (
+                    <button
+                      key={team}
+                      type="button"
+                      onClick={() => onChangeDefendingTeam(team)}
+                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold transition ${
+                        isActive
+                          ? 'bg-[#F28C28] text-white shadow-sm'
+                          : 'text-[#525252] hover:text-[#171717]'
+                      }`}
+                    >
+                      {team}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -248,85 +280,165 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
         </div>
       )}
 
-      {!loading && !error && analysis && viewMode === 'simple' && ss && (
-        <div className="space-y-3">
-          {/* Headline Banner + Threat Verdict */}
-          <div className="bg-[#171717] text-[#F5F0E6] rounded-2xl p-4 sm:p-5 space-y-2.5 shadow-sm">
-            <div className="inline-flex items-center space-x-1.5 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#F28C28] text-white">
-              <span>Why the Goal Happened</span>
-            </div>
-            <h4 className="text-base sm:text-lg font-extrabold leading-snug tracking-tight">
-              {ss.headline}
-            </h4>
-            <div className="inline-flex items-center space-x-2 text-xs font-bold px-3 py-1 rounded-lg bg-white/10 text-[#FCD8B3]">
-              <span>Goal Chance:</span>
-              <span className="text-white">{ss.threat_verdict}</span>
-            </div>
-          </div>
+      {!loading && !error && analysis && viewMode === 'simple' && ss && (() => {
+        const startPct = Math.round(
+          mc?.chance_before_mistake_pct ?? ct[0]?.goal_chance_pct ?? 10
+        );
+        const peakPct = Math.round(
+          Math.max(
+            startPct,
+            mc?.chance_after_mistake_pct ??
+              (ct.length ? Math.max(...ct.map((p) => p.goal_chance_pct)) : startPct)
+          )
+        );
+        const goalPct = Math.round(
+          mc?.chance_at_goal_pct ??
+            gfSummary?.final_goal_chance_pct ??
+            ct[ct.length - 1]?.goal_chance_pct ??
+            peakPct
+        );
+        const meterWidth = Math.max(8, Math.min(100, Math.max(peakPct, goalPct)));
 
-          {/* 4 Clickable Story Chapters */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {ss.story_chapters.map((ch) => {
-              const linkedMistake = ch.highlight_mistake_type
-                ? analysis.mistakes.find((m) => m.mistake_type === ch.highlight_mistake_type) ?? null
-                : null;
-              const isSelected =
-                linkedMistake !== null &&
-                activeMistake?.mistake_type === linkedMistake.mistake_type &&
-                activeMistake?.key_frame === linkedMistake.key_frame;
+        return (
+          <div className="space-y-3.5">
+            {/* Hero Dark Banner + Animated Threat Meter */}
+            <div className="bg-[#171717] text-[#F5F0E6] rounded-2xl p-5 sm:p-6 space-y-4 shadow-sm border border-[#2a2a2a]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center space-x-1.5 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#F28C28] text-white">
+                  <span>Why the Goal Happened</span>
+                </div>
+                <span className="text-[11px] font-bold text-[#FCD8B3]">
+                  {ss.threat_verdict}
+                </span>
+              </div>
 
-              return (
-                <button
-                  key={ch.step}
-                  type="button"
-                  onClick={() => {
-                    if (linkedMistake) {
-                      onSelectMistake(linkedMistake);
-                    } else if (onJumpToFrame) {
-                      onJumpToFrame(ch.frame, ch.time_s);
-                    }
-                  }}
-                  className={`text-left p-3.5 rounded-xl border transition space-y-1.5 ${
-                    isSelected
-                      ? 'bg-[#FEF3E8] border-[#F28C28] ring-1 ring-[#F28C28]/40 shadow-sm'
-                      : 'bg-white border-[#E5E0D8] hover:border-[#F28C28]/70 hover:bg-[#FAF7F2]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold text-[#171717]">
-                      {ch.title}
-                    </span>
-                    <span className="shrink-0 inline-flex items-center space-x-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#FAF7F2] border border-[#E5E0D8] text-[#C8640C]">
-                      <PlayCircle className="w-3 h-3 text-[#F28C28]" />
-                      <span>{ch.time_label}</span>
-                    </span>
+              <h4 className="text-lg sm:text-xl font-extrabold leading-snug tracking-tight text-white">
+                {ss.headline}
+              </h4>
+
+              {/* Animated Threat Meter Bar (amber -> orange -> red) */}
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-amber-300 font-bold">Start {startPct}%</span>
+                  <span className="text-[#F28C28] font-bold">Peak {peakPct}%</span>
+                  <span className="text-red-400 font-bold">Goal {goalPct}%</span>
+                </div>
+                <div className="w-full h-3 rounded-full bg-white/10 overflow-hidden p-0.5">
+                  <div
+                    className="h-full rounded-full transition-all duration-700 ease-out"
+                    style={{
+                      width: `${meterWidth}%`,
+                      background: 'linear-gradient(90deg, #f59e0b 0%, #F28C28 50%, #ef4444 100%)',
+                    }}
+                  />
+                </div>
+                <p className="text-[10px] text-[#A39E93]">
+                  Heuristic geometric threat estimate (not calibrated historical xG).
+                </p>
+              </div>
+            </div>
+
+            {/* Clean 2x2 Grid of Numbered Story Chapter Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {ss.story_chapters.map((ch) => {
+                const linkedMistake = ch.highlight_mistake_type
+                  ? analysis.mistakes.find((m) => m.mistake_type === ch.highlight_mistake_type) ?? null
+                  : null;
+                const isSelected =
+                  (activeChapterStep !== null && activeChapterStep === ch.step) ||
+                  (activeChapterStep === null &&
+                    linkedMistake !== null &&
+                    activeMistake?.mistake_type === linkedMistake.mistake_type &&
+                    activeMistake?.key_frame === linkedMistake.key_frame);
+                const stepNum = String(ch.step).padStart(2, '0');
+                const cleanTitle = ch.title.replace(/^\d+\.\s*/, '');
+
+                return (
+                  <button
+                    key={ch.step}
+                    type="button"
+                    onClick={() => {
+                      if (onSelectChapter) {
+                        onSelectChapter(ch.step, ch.frame, ch.time_s, linkedMistake);
+                      } else if (linkedMistake) {
+                        onSelectMistake(linkedMistake);
+                      } else if (onJumpToFrame) {
+                        onJumpToFrame(ch.frame, ch.time_s);
+                      }
+                    }}
+                    className={`group text-left p-4 rounded-2xl border transition flex flex-col justify-between gap-2.5 ${
+                      isSelected
+                        ? 'bg-[#FEF3E8] border-[#F28C28] ring-2 ring-[#F28C28]/40 shadow-sm'
+                        : 'bg-white border-[#E5E0D8] hover:border-[#F28C28]/70 hover:bg-[#FAF7F2]'
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center space-x-2 min-w-0">
+                          <span
+                            className={`shrink-0 w-7 h-7 rounded-lg text-xs font-extrabold font-mono flex items-center justify-center ${
+                              isSelected
+                                ? 'bg-[#F28C28] text-white'
+                                : 'bg-[#171717] text-[#F5F0E6]'
+                            }`}
+                          >
+                            {stepNum}
+                          </span>
+                          <span className="text-sm font-extrabold text-[#171717] leading-tight">
+                            {cleanTitle}
+                          </span>
+                        </div>
+                        <span className="shrink-0 inline-flex items-center space-x-1 text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-[#FAF7F2] border border-[#E5E0D8] text-[#C8640C]">
+                          <PlayCircle className="w-3 h-3 text-[#F28C28]" />
+                          <span>{ch.time_label}</span>
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#3F3F46] leading-relaxed">
+                        {ch.body}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-end text-[11px] font-bold text-[#C8640C] group-hover:text-[#F28C28] transition">
+                      <span>Jump to moment</span>
+                      <ArrowRight className="w-3.5 h-3.5 ml-1 group-hover:translate-x-0.5 transition-transform" />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Distinct 3-Column Takeaway Strip */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              {ss.key_takeaways.slice(0, 3).map((tk, idx) => {
+                const lbl = tk.label.toLowerCase();
+                const Icon = lbl.includes('error') || lbl.includes('mistake')
+                  ? AlertOctagon
+                  : lbl.includes('turn') || lbl.includes('point')
+                  ? Zap
+                  : ShieldCheck;
+                const badgeCls = lbl.includes('error') || lbl.includes('mistake')
+                  ? 'bg-red-50 text-red-700 border-red-200'
+                  : lbl.includes('turn') || lbl.includes('point')
+                  ? 'bg-[#FEF3E8] text-[#C8640C] border-[#FCD8B3]'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+                return (
+                  <div
+                    key={idx}
+                    className="bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-3.5 space-y-1.5"
+                  >
+                    <div className={`inline-flex items-center space-x-1.5 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md border ${badgeCls}`}>
+                      <Icon className="w-3 h-3" />
+                      <span>{tk.label}</span>
+                    </div>
+                    <p className="text-xs text-[#171717] font-medium leading-snug">
+                      {tk.text}
+                    </p>
                   </div>
-                  <p className="text-xs text-[#3F3F46] leading-relaxed">
-                    {ch.body}
-                  </p>
-                </button>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
-
-          {/* Key Takeaways */}
-          <div className="bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-3 space-y-1.5">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#525252] block">
-              Quick Takeaways
-            </span>
-            <ul className="space-y-1">
-              {ss.key_takeaways.map((tk, idx) => (
-                <li key={idx} className="text-xs text-[#171717] flex items-start space-x-2">
-                  <span className="shrink-0 text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-[#FEF3E8] border border-[#FCD8B3] text-[#C8640C]">
-                    {tk.label}
-                  </span>
-                  <span className="leading-snug">{tk.text}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {!loading && !error && analysis && (viewMode === 'pro' || !ss) && (
         <>

@@ -56,6 +56,9 @@ export interface VideoUploadJob {
   video_meta: VideoUploadMeta | null;
   clusters: JerseyCluster[];
   home_cluster_id: number | null;
+  home_lab_center?: [number, number, number] | null;
+  away_lab_center?: [number, number, number] | null;
+  analysis_run_id?: string | null;
   defending_team: 'Home' | 'Away';
   home_defending_side?: 'left' | 'right' | null;
   goal_timestamp_s?: number | null;
@@ -76,6 +79,30 @@ export interface PreviewWindowPayload {
   end_time_s: number;
   preview_time_s?: number | null;
   use_yolo?: boolean;
+}
+
+export interface ScanMomentsPayload {
+  home_cluster_id: 0 | 1 | number;
+  use_yolo?: boolean;
+}
+
+export interface CandidateMoment {
+  moment_id: string;
+  start_time_s: number;
+  end_time_s: number;
+  suggested_goal_time_s: number;
+  timestamp_range_label: string;
+  inferred_home_defending_side: 'left' | 'right';
+  pressure_score: number;
+  label: string;
+}
+
+export interface ScanMomentsResponse {
+  job_id: string;
+  home_cluster_id: number;
+  home_lab_center: [number, number, number];
+  away_lab_center: [number, number, number];
+  moments: CandidateMoment[];
 }
 
 export interface AnalyzeVideoPayload {

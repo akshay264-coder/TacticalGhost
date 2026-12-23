@@ -116,6 +116,7 @@ class UploadedVideoSequenceManager:
                 "home_cluster_id": status.get("home_cluster_id"),
                 "home_defending_side": status.get("home_defending_side"),
                 "goal_timestamp_s": status.get("goal_timestamp_s"),
+                "analysis_run_id": status.get("analysis_run_id"),
                 "video_meta": status.get("video_meta"),
             }
         ]
@@ -205,6 +206,9 @@ class VideoUploadStore:
             "video_meta": None,
             "clusters": [],
             "home_cluster_id": None,
+            "home_lab_center": None,
+            "away_lab_center": None,
+            "analysis_run_id": None,
             "defending_team": "Home",
             "calibration": None,
             "detector_backend": None,
@@ -251,6 +255,16 @@ class VideoUploadStore:
     def get_mistakes(self, job_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             return _read_json(self.mistakes_path(job_id))
+
+    def clear_analysis_artifacts(self, job_id: str) -> None:
+        """Removes stale tracking.json and mistakes.json before a new analysis run."""
+        with self._lock:
+            for path in (self.tracking_path(job_id), self.mistakes_path(job_id)):
+                if path.exists():
+                    try:
+                        path.unlink()
+                    except OSError:
+                        pass
 
     def list_jobs(self) -> List[Dict[str, Any]]:
         jobs: List[Dict[str, Any]] = []

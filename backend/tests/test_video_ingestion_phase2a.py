@@ -518,3 +518,192 @@ def test_defending_half_auto_calibration_and_scene_cut_isolation():
     isolated = isolate_goal_shot_frames(mixed, goal_frame=280, max_lookback_s=12.0)
     assert all(f["shot_id"] == 1 for f in isolated)
     assert [f["frame"] for f in isolated] == [250, 280]
+
+
+# ---------------------------------------------------------------------------
+# 8. Phase 8 Tests: Lab-Locked Reconfigure Run IDs & Moment Scanner
+# ---------------------------------------------------------------------------
+
+def _create_two_segment_defending_video(path: Path, fps: float = 2.0) -> Path:
+    """
+    Creates a 12s (24-frame @ 2fps) 2-segment video:
+      - Segment 1 (0s-6s): Blue pinned deep LEFT, Red pressing high on left-center.
+      - Segment 2 (6s-12s): Scene cut (different pitch tint), Red pinned deep RIGHT, Blue pressing high on right-center.
+    """
+    w, h = 640, 360
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    writer = cv2.VideoWriter(str(path), fourcc, fps, (w, h))
+    assert writer.isOpened()
+
+    # Segment 1: green pitch, Blue left (x=45..165), Red attacking (x=195..295)
+    blue_s1 = [(45, 110), (75, 190), (115, 130), (145, 220)]
+    red_s1 = [(195, 120), (225, 200), (255, 140), (285, 210)]
+    for i in range(12):
+        frame = np.full((h, w, 3), (45, 145, 55), dtype=np.uint8)
+        for bx, by in blue_s1:
+            cv2.rectangle(frame, (bx, by), (bx + 24, by + 50), (220, 40, 20), -1)
+        for rx, ry in red_s1:
+            cv2.rectangle(frame, (rx, ry), (rx + 24, ry + 50), (20, 30, 220), -1)
+        writer.write(frame)
+
+    # Segment 2: teal-shifted turf (triggers HSV scene cut vs Segment 1),
+    # Red pinned deep right (x=465..585), Blue attacking (x=340..440)
+    blue_s2 = [(340, 120), (370, 200), (400, 140), (430, 210)]
+    red_s2 = [(465, 110), (495, 190), (535, 130), (565, 220)]
+    for i in range(12):
+        frame = np.full((h, w, 3), (120, 135, 35), dtype=np.uint8)
+        for bx, by in blue_s2:
+            cv2.rectangle(frame, (bx, by), (bx + 24, by + 50), (220, 40, 20), -1)
+        for rx, ry in red_s2:
+            cv2.rectangle(frame, (rx, ry), (rx + 24, ry + 50), (20, 30, 220), -1)
+        writer.write(frame)
+
+    writer.release()
+    return path
+
+
+def test_reconfigure_home_cluster_swaps_teams_and_new_run_id(tmp_path: Path, monkeypatch):
+    from fastapi import BackgroundTasks
+    from app.modules.video_ingestion.team_classifier import resolve_team_lab_centers
+
+    store = VideoUploadStore(base_dir=str(tmp_path))
+    pipeline = VideoTrackerPipeline(store=store)
+    monkeypatch.setattr(routes_video_ingestion, "default_video_store", store)
+    monkeypatch.setattr(routes_video_ingestion, "pipeline", pipeline)
+
+    job = store.create_job(original_filename="reconfig.mp4", title="Reconfigure Test")
+    jid = job["job_id"]
+    _create_synthetic_match_video(store.source_path(jid), num_frames=16, fps=25.0)
+    meta, clusters, backend = extract_video_metadata_and_preview(
+        source_path=str(store.source_path(jid)),
+        preview_path=str(store.preview_path(jid)),
+        detector_fn=_synthetic_detector,
+    )
+    store.update_status(jid, video_meta=meta, clusters=clusters, detector_backend=backend)
+
+    blue_cid = min(clusters, key=lambda c: c["rgb"][0] - c["rgb"][2])["cluster_id"]
+    red_cid = 1 - blue_cid
+
+    # Run 1: Blue as Home defending left
+    bg1 = BackgroundTasks()
+    req1 = routes_video_ingestion.AnalyzeVideoRequest(
+        home_cluster_id=blue_cid,
+        defending_team="Home",
+        home_defending_side="left",
+        sample_fps=12.5,
+        use_yolo=False,
+    )
+    resp1 = routes_video_ingestion.analyze_video_upload_job(jid, req1, bg1)
+    assert resp1["status"] == "queued"
+    assert resp1["progress_pct"] == 0.0
+    run_id_1 = resp1["analysis_run_id"]
+    assert run_id_1 is not None
+    assert not store.tracking_path(jid).exists()
+    assert not store.mistakes_path(jid).exists()
+
+    h_lab_1, a_lab_1 = resolve_team_lab_centers(clusters, blue_cid)
+    pipeline.run_job(
+        job_id=jid,
+        home_cluster_id=blue_cid,
+        defending_team="Home",
+        home_defending_side="left",
+        sample_fps=12.5,
+        use_yolo=False,
+        detector_fn=_synthetic_detector,
+        analysis_run_id=run_id_1,
+        home_lab_center=h_lab_1,
+        away_lab_center=a_lab_1,
+    )
+    tr1 = store.get_tracking(jid)
+    mk1 = store.get_mistakes(jid)
+    assert tr1 is not None and mk1 is not None
+    assert tr1["analysis_run_id"] == run_id_1
+    home_x1 = sorted(round(b[0], 1) for pid, b in tr1["frames"][0]["pixel_boxes"].items() if pid.startswith("Home_"))
+    away_x1 = sorted(round(b[0], 1) for pid, b in tr1["frames"][0]["pixel_boxes"].items() if pid.startswith("Away_"))
+
+    # Run 2: Flip to Red as Home defending right on the SAME job_id
+    bg2 = BackgroundTasks()
+    req2 = routes_video_ingestion.AnalyzeVideoRequest(
+        home_cluster_id=red_cid,
+        defending_team="Home",
+        home_defending_side="right",
+        sample_fps=12.5,
+        use_yolo=False,
+    )
+    resp2 = routes_video_ingestion.analyze_video_upload_job(jid, req2, bg2)
+    run_id_2 = resp2["analysis_run_id"]
+    assert run_id_2 is not None and run_id_2 != run_id_1
+    # Stale tracking & mistakes must be deleted synchronously BEFORE run 2 executes
+    assert not store.tracking_path(jid).exists()
+    assert not store.mistakes_path(jid).exists()
+
+    h_lab_2, a_lab_2 = resolve_team_lab_centers(clusters, red_cid)
+    pipeline.run_job(
+        job_id=jid,
+        home_cluster_id=red_cid,
+        defending_team="Home",
+        home_defending_side="right",
+        sample_fps=12.5,
+        use_yolo=False,
+        detector_fn=_synthetic_detector,
+        analysis_run_id=run_id_2,
+        home_lab_center=h_lab_2,
+        away_lab_center=a_lab_2,
+    )
+    tr2 = store.get_tracking(jid)
+    mk2 = store.get_mistakes(jid)
+    assert tr2 is not None and mk2 is not None
+    assert tr2["analysis_run_id"] == run_id_2
+
+    home_x2 = sorted(round(b[0], 1) for pid, b in tr2["frames"][0]["pixel_boxes"].items() if pid.startswith("Home_"))
+    away_x2 = sorted(round(b[0], 1) for pid, b in tr2["frames"][0]["pixel_boxes"].items() if pid.startswith("Away_"))
+
+    # Exact swap verified: Home pixel boxes in run 2 == Away pixel boxes in run 1
+    assert home_x2 == away_x1
+    assert away_x2 == home_x1
+    # Distinct mistakes analysis verified
+    assert mk1["defending_goal_x"] == 0.0
+    assert mk2["defending_goal_x"] == 105.0
+    assert mk1["analysis_run_id"] != mk2["analysis_run_id"]
+    assert mk1["summary"] != mk2["summary"]
+
+
+def test_scan_moments_ranks_distinct_windows_for_each_team(tmp_path: Path):
+    from app.modules.video_ingestion.tracker_pipeline import scan_team_defending_moments
+
+    vid_path = _create_two_segment_defending_video(tmp_path / "two_seg.mp4", fps=2.0)
+
+    # Known BGR -> Lab for Blue (220, 40, 20) and Red (20, 30, 220)
+    blue_lab = cv2.cvtColor(np.uint8([[[220, 40, 20]]]), cv2.COLOR_BGR2LAB).reshape(3).astype(float).tolist()
+    red_lab = cv2.cvtColor(np.uint8([[[20, 30, 220]]]), cv2.COLOR_BGR2LAB).reshape(3).astype(float).tolist()
+
+    # Blue as Home -> should surface Segment 1 (0s-6s, pinned on LEFT)
+    blue_moments = scan_team_defending_moments(
+        source_path=str(vid_path),
+        home_lab_center=blue_lab,
+        away_lab_center=red_lab,
+        home_cluster_id=0,
+        sample_fps=0.5,
+        min_segment_s=4.0,
+        use_yolo=False,
+        detector_fn=_synthetic_detector,
+    )
+    assert len(blue_moments) >= 1
+    assert blue_moments[0]["inferred_home_defending_side"] == "left"
+    assert blue_moments[0]["start_time_s"] < 6.0
+
+    # Red as Home -> should surface Segment 2 (6s-12s, pinned on RIGHT)
+    red_moments = scan_team_defending_moments(
+        source_path=str(vid_path),
+        home_lab_center=red_lab,
+        away_lab_center=blue_lab,
+        home_cluster_id=1,
+        sample_fps=0.5,
+        min_segment_s=4.0,
+        use_yolo=False,
+        detector_fn=_synthetic_detector,
+    )
+    assert len(red_moments) >= 1
+    assert red_moments[0]["inferred_home_defending_side"] == "right"
+    assert red_moments[0]["start_time_s"] >= 5.5
+    assert blue_moments[0]["timestamp_range_label"] != red_moments[0]["timestamp_range_label"]

@@ -6,6 +6,7 @@ Mounted at `/api/video-uploads`.
 from __future__ import annotations
 
 import shutil
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -13,11 +14,14 @@ from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Uploa
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from app.api.routes_sequences import evict_sequence_cache
+from app.modules.video_ingestion.team_classifier import resolve_team_lab_centers
 from app.modules.video_ingestion.tracker_pipeline import (
     VideoTrackerPipeline,
     extract_video_metadata_and_preview,
     refresh_preview_window,
     resolve_clip_window,
+    scan_team_defending_moments,
 )
 from app.modules.video_ingestion.video_store import default_video_store
 
@@ -36,6 +40,11 @@ class PreviewWindowRequest(BaseModel):
     start_time_s: float = Field(0.0, ge=0.0)
     end_time_s: float = Field(..., gt=0.0)
     preview_time_s: Optional[float] = Field(None, ge=0.0)
+    use_yolo: bool = True
+
+
+class ScanMomentsRequest(BaseModel):
+    home_cluster_id: int = Field(0, ge=0, le=1)
     use_yolo: bool = True
 
 
@@ -171,6 +180,46 @@ def refresh_video_preview_window(job_id: str, req: PreviewWindowRequest):
     return updated
 
 
+@router.post("/jobs/{job_id}/scan-moments")
+def scan_video_defending_moments(job_id: str, req: ScanMomentsRequest):
+    """
+    Samples the full video at 0.5 fps, splits continuous plays via HSV scene-cut
+    detection, and returns up to 6 ranked candidate defending/conceded moments
+    specifically for the selected Home Team jersey Lab colour.
+    """
+    status = default_video_store.get_status(job_id)
+    if not status:
+        raise HTTPException(status_code=404, detail=f"Video job {job_id} not found")
+    source_path = default_video_store.source_path(job_id)
+    if not source_path.exists():
+        raise HTTPException(status_code=400, detail=f"Source video missing for job {job_id}")
+
+    clusters = status.get("clusters") or []
+    home_lab, away_lab = resolve_team_lab_centers(clusters, req.home_cluster_id)
+    if home_lab is None or away_lab is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Two jersey colour clusters are required before scanning moments. Run Detect Teams first.",
+        )
+
+    moments = scan_team_defending_moments(
+        source_path=str(source_path),
+        home_lab_center=home_lab,
+        away_lab_center=away_lab,
+        home_cluster_id=req.home_cluster_id,
+        sample_fps=0.5,
+        max_moments=6,
+        use_yolo=req.use_yolo,
+    )
+    return {
+        "job_id": job_id,
+        "home_cluster_id": req.home_cluster_id,
+        "home_lab_center": home_lab,
+        "away_lab_center": away_lab,
+        "moments": moments,
+    }
+
+
 @router.post("/jobs/{job_id}/analyze")
 def analyze_video_upload_job(
     job_id: str,
@@ -178,8 +227,9 @@ def analyze_video_upload_job(
     background_tasks: BackgroundTasks,
 ):
     """
-    Queues tracking, team assignment, homography projection, and
+    Queues tracking, Lab-locked team assignment, homography projection, and
     GoalConcededMistakeAnalyzer execution for an uploaded clip.
+    Clears stale tracking/mistakes artifacts synchronously and returns a fresh `analysis_run_id`.
     """
     status = default_video_store.get_status(job_id)
     if not status:
@@ -195,11 +245,23 @@ def analyze_video_upload_job(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    # Lock exact jersey Lab centres selected from preview clusters
+    clusters = status.get("clusters") or []
+    home_lab, away_lab = resolve_team_lab_centers(clusters, req.home_cluster_id)
+
+    # Fresh run ID & immediate stale-artifact/cache eviction BEFORE scheduling background work
+    analysis_run_id = uuid.uuid4().hex
+    default_video_store.clear_analysis_artifacts(job_id)
+    evict_sequence_cache(f"vid_{job_id}")
+
     updates: Dict[str, Any] = {
         "status": "queued",
-        "progress_pct": 5.0,
+        "progress_pct": 0.0,
         "error": None,
+        "analysis_run_id": analysis_run_id,
         "home_cluster_id": req.home_cluster_id,
+        "home_lab_center": home_lab,
+        "away_lab_center": away_lab,
         "defending_team": req.defending_team,
         "home_defending_side": req.home_defending_side,
         "goal_timestamp_s": req.goal_timestamp_s,
@@ -222,6 +284,9 @@ def analyze_video_upload_job(
         calibration_points=cal_dict,
         sample_fps=req.sample_fps,
         use_yolo=req.use_yolo,
+        analysis_run_id=analysis_run_id,
+        home_lab_center=home_lab,
+        away_lab_center=away_lab,
     )
     return updated
 

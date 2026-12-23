@@ -25,6 +25,7 @@ from app.modules.video_ingestion.team_classifier import (
     assign_track_teams,
     cluster_jersey_colors,
     extract_torso_lab_color,
+    resolve_team_lab_centers,
 )
 from app.modules.video_ingestion.video_store import VideoUploadStore, default_video_store
 
@@ -476,6 +477,213 @@ class _SimpleTrackAssociation:
         return output
 
 
+def _fmt_mmss(seconds: float) -> str:
+    total = max(0, int(round(seconds)))
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def scan_team_defending_moments(
+    source_path: str,
+    home_lab_center: Sequence[float],
+    away_lab_center: Sequence[float],
+    home_cluster_id: int = 0,
+    sample_fps: float = 0.5,
+    max_moments: int = 6,
+    min_segment_s: float = 4.0,
+    use_yolo: bool = True,
+    detector_fn: Optional[DetectorFn] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Scans a multi-minute clip at low fps (default 0.5 fps = every 2s), splits
+    continuous camera shots via HSV histogram correlation, and scores each
+    segment by how deeply the *selected Home Team* (locked via exact Lab centres)
+    is pinned defending inside its own third.
+
+    Returns up to `max_moments` ranked candidate conceded/defending moments.
+    """
+    cap = cv2.VideoCapture(source_path)
+    if not cap.isOpened():
+        raise ValueError(f"Could not open video file: {source_path}")
+
+    home_lab = np.asarray(home_lab_center, dtype=np.float32).reshape(3)
+    away_lab = np.asarray(away_lab_center, dtype=np.float32).reshape(3)
+
+    active_detector = detector_fn
+    if active_detector is None and use_yolo:
+        yolo_fn, _ = _build_yolo_detector()
+        if yolo_fn is not None:
+            active_detector = yolo_fn
+
+    samples: List[Dict[str, Any]] = []
+    try:
+        native_fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
+        if native_fps <= 0 or np.isnan(native_fps):
+            native_fps = 25.0
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1280)
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        step = max(1, int(round(native_fps / max(0.2, float(sample_fps)))))
+
+        prev_hist: Optional[np.ndarray] = None
+        shot_id = 0
+        frame_idx = 0
+
+        while True:
+            if total_frames > 0 and frame_idx >= total_frames:
+                break
+            cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                break
+
+            curr_hist = compute_hsv_hist(frame)
+            if is_scene_cut(prev_hist, curr_hist, threshold=SCENE_CUT_CORREL_THRESHOLD):
+                shot_id += 1
+            prev_hist = curr_hist
+
+            boxes, _, _ = detect_players_in_frame(
+                frame, use_yolo=False, detector_fn=active_detector
+            )
+            home_xs: List[float] = []
+            away_xs: List[float] = []
+            if boxes:
+                feats: Dict[int, np.ndarray] = {}
+                box_map: Dict[int, List[float]] = {}
+                for bi, b in enumerate(boxes):
+                    feat = extract_torso_lab_color(frame, b)
+                    if feat is not None:
+                        feats[bi] = feat
+                        box_map[bi] = b
+                assigned = assign_track_teams(
+                    track_torso_features=feats,
+                    clusters=[],
+                    home_cluster_id=int(home_cluster_id),
+                    home_lab_center=home_lab,
+                    away_lab_center=away_lab,
+                )
+                for bi, info in assigned.items():
+                    b = box_map[bi]
+                    cx_norm = max(0.0, min(1.0, ((b[0] + b[2]) / 2.0) / max(float(width), 1.0)))
+                    if info["team"] == "Home":
+                        home_xs.append(cx_norm)
+                    else:
+                        away_xs.append(cx_norm)
+
+            samples.append(
+                {
+                    "frame": frame_idx,
+                    "time_s": round(frame_idx / native_fps, 2),
+                    "shot_id": shot_id,
+                    "home_xs": home_xs,
+                    "away_xs": away_xs,
+                }
+            )
+            frame_idx += step
+    finally:
+        cap.release()
+
+    if not samples:
+        return []
+
+    # Group contiguous samples by shot_id
+    segments: List[List[Dict[str, Any]]] = []
+    current_seg: List[Dict[str, Any]] = []
+    for s in samples:
+        if not current_seg or s["shot_id"] == current_seg[-1]["shot_id"]:
+            current_seg.append(s)
+        else:
+            segments.append(current_seg)
+            current_seg = [s]
+    if current_seg:
+        segments.append(current_seg)
+
+    sample_period_s = 1.0 / max(0.2, float(sample_fps))
+    moments: List[Dict[str, Any]] = []
+
+    for seg_idx, seg in enumerate(segments):
+        seg_start = float(seg[0]["time_s"])
+        seg_end = float(seg[-1]["time_s"]) + sample_period_s
+        duration_s = seg_end - seg_start
+        if duration_s < float(min_segment_s):
+            continue
+
+        all_home_xs = [x for s in seg for x in s["home_xs"]]
+        all_away_xs = [x for s in seg for x in s["away_xs"]]
+        if len(all_home_xs) < 2 or len(all_away_xs) < 1:
+            continue
+
+        home_mean_x = float(np.mean(all_home_xs))
+        away_mean_x = float(np.mean(all_away_xs))
+
+        # Infer which side Home is defending based on horizontal team ordering
+        if home_mean_x <= away_mean_x:
+            inferred_side = "left"
+            home_def_third = sum(1 for x in all_home_xs if x <= 0.38) / max(len(all_home_xs), 1)
+            away_in_box_half = sum(1 for x in all_away_xs if x <= 0.45) / max(len(all_away_xs), 1)
+            home_pin_depth = max(0.0, min(1.0, (0.50 - home_mean_x) / 0.35))
+            # Penalize segments where Home is clearly attacking in the right half
+            attacking_penalty = max(0.0, (home_mean_x - 0.50) * 1.4)
+        else:
+            inferred_side = "right"
+            home_def_third = sum(1 for x in all_home_xs if x >= 0.62) / max(len(all_home_xs), 1)
+            away_in_box_half = sum(1 for x in all_away_xs if x >= 0.55) / max(len(all_away_xs), 1)
+            home_pin_depth = max(0.0, min(1.0, (home_mean_x - 0.50) / 0.35))
+            attacking_penalty = max(0.0, (0.50 - home_mean_x) * 1.4)
+
+        # Require Home to actually be pinned on the defending side (not midfield possession)
+        if inferred_side == "left" and home_mean_x > 0.52:
+            continue
+        if inferred_side == "right" and home_mean_x < 0.48:
+            continue
+
+        avg_home_count = len(all_home_xs) / max(len(seg), 1)
+        density_factor = min(1.0, avg_home_count / 4.0)
+
+        raw_score = (
+            0.40 * home_pin_depth
+            + 0.30 * home_def_third
+            + 0.20 * away_in_box_half
+            + 0.10 * density_factor
+            - attacking_penalty
+        )
+        pressure_score = round(max(0.0, min(100.0, raw_score * 100.0)), 1)
+
+        # Peak-pressure sample suggests the goal moment inside a <=25s window
+        best_sample = seg[-1]
+        best_sample_pressure = -1.0
+        for s in seg:
+            if not s["home_xs"]:
+                continue
+            hm = float(np.mean(s["home_xs"]))
+            sp = (1.0 - hm) if inferred_side == "left" else hm
+            if sp > best_sample_pressure:
+                best_sample_pressure = sp
+                best_sample = s
+
+        win_end = round(min(seg_end, float(best_sample["time_s"]) + 2.0), 1)
+        win_start = round(max(seg_start, win_end - 22.0), 1)
+        if win_end <= win_start:
+            win_start = round(seg_start, 1)
+            win_end = round(min(seg_end, seg_start + 15.0), 1)
+        suggested_goal = round(max(win_start, min(win_end, float(best_sample["time_s"]))), 1)
+
+        threat_word = "high box threat" if pressure_score >= 65 else "defending deep" if pressure_score >= 40 else "low block check"
+        moments.append(
+            {
+                "moment_id": f"mom_{seg_idx + 1}_{int(win_start)}",
+                "start_time_s": win_start,
+                "end_time_s": win_end,
+                "suggested_goal_time_s": suggested_goal,
+                "timestamp_range_label": f"{_fmt_mmss(win_start)} – {_fmt_mmss(win_end)}",
+                "inferred_home_defending_side": inferred_side,
+                "pressure_score": pressure_score,
+                "label": f"Home pinned on {inferred_side} — {threat_word}",
+            }
+        )
+
+    moments.sort(key=lambda m: m["pressure_score"], reverse=True)
+    return moments[:max_moments]
+
+
 class VideoTrackerPipeline:
     """Runs tracking, team classification, homography projection, and GoalConcededMistakeAnalyzer."""
 
@@ -502,6 +710,9 @@ class VideoTrackerPipeline:
         sample_fps: Optional[float] = 10.0,
         use_yolo: bool = True,
         detector_fn: Optional[DetectorFn] = None,
+        analysis_run_id: Optional[str] = None,
+        home_lab_center: Optional[Sequence[float]] = None,
+        away_lab_center: Optional[Sequence[float]] = None,
     ) -> Dict[str, Any]:
         """Executes the full Phase 2A pipeline for an uploaded job."""
         status = self.store.get_status(job_id)
@@ -510,6 +721,8 @@ class VideoTrackerPipeline:
 
         if defending_team not in ("Home", "Away"):
             defending_team = "Home"
+
+        active_run_id = analysis_run_id or status.get("analysis_run_id")
 
         source_path = str(self.store.source_path(job_id))
         if not self.store.source_path(job_id).exists():
@@ -523,6 +736,7 @@ class VideoTrackerPipeline:
                 status="tracking",
                 progress_pct=10.0,
                 error=None,
+                analysis_run_id=active_run_id,
                 home_cluster_id=int(home_cluster_id),
                 defending_team=defending_team,
                 home_defending_side=home_defending_side,
@@ -641,14 +855,24 @@ class VideoTrackerPipeline:
                 detector_backend=backend_name,
             )
 
-            # Reuse stored clusters or compute from existing torso features if empty
+            # Reuse stored preview Lab centres so user's exact clicked jersey colour is locked
             clusters = status.get("clusters") or []
-            if not clusters and track_torso_features:
-                # Recompute clusters from preview frame if possible
+            resolved_home_lab: Optional[List[float]] = [float(v) for v in home_lab_center] if home_lab_center is not None else None
+            resolved_away_lab: Optional[List[float]] = [float(v) for v in away_lab_center] if away_lab_center is not None else None
+
+            if (resolved_home_lab is None or resolved_away_lab is None) and clusters:
+                h_lab, a_lab = resolve_team_lab_centers(clusters, int(home_cluster_id))
+                if resolved_home_lab is None:
+                    resolved_home_lab = h_lab
+                if resolved_away_lab is None:
+                    resolved_away_lab = a_lab
+
+            if not clusters and resolved_home_lab is None and track_torso_features:
                 preview_img = cv2.imread(str(self.store.preview_path(job_id)))
                 if preview_img is not None:
                     first_boxes = [box for _, box in raw_frames[0]["tracks"]]
                     clusters = cluster_jersey_colors(preview_img, first_boxes, n_clusters=2)
+                    resolved_home_lab, resolved_away_lab = resolve_team_lab_centers(clusters, int(home_cluster_id))
 
             # Drop ghost tracks lasting < 0.5s (preserve all tracks if entire clip is very short)
             min_track_frames = max(2, int(round(effective_fps * MIN_TRACK_DURATION_S)))
@@ -663,6 +887,8 @@ class VideoTrackerPipeline:
                 track_torso_features=track_torso_features,
                 clusters=clusters,
                 home_cluster_id=int(home_cluster_id),
+                home_lab_center=resolved_home_lab,
+                away_lab_center=resolved_away_lab,
             )
 
             # Assign stable team-scoped jersey IDs (Home_1, Home_2, Away_1, ...)
@@ -837,6 +1063,8 @@ class VideoTrackerPipeline:
                 )
 
             tracking_payload = {
+                "analysis_run_id": active_run_id,
+                "home_cluster_id": int(home_cluster_id),
                 "start_frame": int(frames_out[0]["frame"]),
                 "end_frame": int(frames_out[-1]["frame"]),
                 "total_frames": len(frames_out),
@@ -845,6 +1073,11 @@ class VideoTrackerPipeline:
                 "events": [],
                 "frames": frames_out,
             }
+            # Guard against an older background run clobbering a newer reconfigure run
+            latest_status = self.store.get_status(job_id) or {}
+            if active_run_id and latest_status.get("analysis_run_id") not in (None, active_run_id):
+                logger.info("Skipping stale run %s for job %s (newer run active).", active_run_id, job_id)
+                return latest_status
             self.store.save_tracking(job_id, tracking_payload)
 
             # Stage: Goal-conceded mistake analysis
@@ -881,6 +1114,10 @@ class VideoTrackerPipeline:
                 defending_goal_x=resolved_def_goal_x,
                 events=[],
             )
+            mistakes_payload["analysis_run_id"] = active_run_id
+            latest_status = self.store.get_status(job_id) or {}
+            if active_run_id and latest_status.get("analysis_run_id") not in (None, active_run_id):
+                return latest_status
             self.store.save_mistakes(job_id, mistakes_payload)
 
             final_status = self.store.update_status(
@@ -888,6 +1125,9 @@ class VideoTrackerPipeline:
                 status="ready",
                 progress_pct=100.0,
                 error=None,
+                analysis_run_id=active_run_id,
+                home_lab_center=resolved_home_lab,
+                away_lab_center=resolved_away_lab,
                 video_meta={
                     **(status.get("video_meta") or {}),
                     "width": width,

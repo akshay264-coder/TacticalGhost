@@ -19,7 +19,10 @@ export async function fetchSequences(): Promise<SequenceMeta[]> {
   return res.json();
 }
 
-export async function fetchSequenceTracking(sequenceId: string): Promise<{
+export async function fetchSequenceTracking(
+  sequenceId: string,
+  cacheBust?: string
+): Promise<{
   sequence: SequenceMeta;
   tracking: {
     total_frames: number;
@@ -27,7 +30,8 @@ export async function fetchSequenceTracking(sequenceId: string): Promise<{
     frames: TrackingFrame[];
   };
 }> {
-  const res = await fetch(`${BASE_URL}/sequences/${sequenceId}/tracking`);
+  const qs = cacheBust ? `?v=${encodeURIComponent(cacheBust)}` : '';
+  const res = await fetch(`${BASE_URL}/sequences/${sequenceId}/tracking${qs}`);
   if (!res.ok) throw new Error(`Failed to load tracking for ${sequenceId}`);
   return res.json();
 }
@@ -87,10 +91,14 @@ export async function fetchDecisions(
 
 export async function fetchGoalMistakes(
   sequenceId: string,
-  defendingTeam?: string
+  defendingTeam?: string,
+  cacheBust?: string
 ): Promise<GoalMistakesResponse> {
-  const teamParam = defendingTeam ? `?defending_team=${encodeURIComponent(defendingTeam)}` : '';
-  const res = await fetch(`${BASE_URL}/analytics/sequence/${sequenceId}/goal-mistakes${teamParam}`);
+  const params = new URLSearchParams();
+  if (defendingTeam) params.set('defending_team', defendingTeam);
+  if (cacheBust) params.set('v', cacheBust);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await fetch(`${BASE_URL}/analytics/sequence/${sequenceId}/goal-mistakes${qs}`);
   if (!res.ok) throw new Error(`Failed to load goal mistake analysis for ${sequenceId}`);
   return res.json();
 }
