@@ -385,6 +385,7 @@ def get_sequence_goal_mistakes(
         goal_frame=resolved_goal_frame,
         defending_goal_x=resolved_goal_x,
         events=tracking.get("events", []),
+        use_tactical_roles=sequence_id.startswith("vid_"),
     )
     return {
         "sequence_id": sequence_id,

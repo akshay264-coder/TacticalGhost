@@ -670,25 +670,26 @@ export const TacticalPitch: React.FC<TacticalPitchProps> = React.memo(({
               )}
 
               {/* Player Disc */}
+              <title>{p.display_label || p.player_id}</title>
               <circle
                 cx={px}
                 cy={py}
-                r="1.8"
+                r="1.9"
                 fill="#2563eb"
                 stroke="#60a5fa"
                 strokeWidth="0.35"
               />
-              {/* Jersey Number */}
+              {/* Tactical Role or Jersey Number */}
               <text
                 x={px}
-                y={py + 0.6}
+                y={py + 0.55}
                 fill="#ffffff"
-                fontSize="1.4"
+                fontSize={(p.short_role || p.jersey_number).length >= 3 ? '1.05' : '1.35'}
                 fontWeight="bold"
                 fontFamily="sans-serif"
                 textAnchor="middle"
               >
-                {p.jersey_number}
+                {p.short_role || p.jersey_number}
               </text>
 
               {/* Acceleration / Deceleration Indicator */}
@@ -757,25 +758,26 @@ export const TacticalPitch: React.FC<TacticalPitchProps> = React.memo(({
               )}
 
               {/* Player Disc */}
+              <title>{p.display_label || p.player_id}</title>
               <circle
                 cx={px}
                 cy={py}
-                r="1.8"
+                r="1.9"
                 fill="#dc2626"
                 stroke="#f87171"
                 strokeWidth="0.35"
               />
-              {/* Jersey Number */}
+              {/* Tactical Role or Jersey Number */}
               <text
                 x={px}
-                y={py + 0.6}
+                y={py + 0.55}
                 fill="#ffffff"
-                fontSize="1.4"
+                fontSize={(p.short_role || p.jersey_number).length >= 3 ? '1.05' : '1.35'}
                 fontWeight="bold"
                 fontFamily="sans-serif"
                 textAnchor="middle"
               >
-                {p.jersey_number}
+                {p.short_role || p.jersey_number}
               </text>
 
               {/* Acceleration / Deceleration Indicator */}
@@ -850,7 +852,12 @@ export const TacticalPitch: React.FC<TacticalPitchProps> = React.memo(({
                 const gy = toSvgY(gf.ghost_position.y);
                 const tx = gf.target_zone.x;
                 const ty = toSvgY(gf.target_zone.y);
-                const jersey = gf.culprit_player_id.split('_').pop() || '';
+                const culpritObj = allPlayers.find((pl) => pl.player_id === gf.culprit_player_id);
+                const ghostTag =
+                  gf.short_code ||
+                  culpritObj?.short_role ||
+                  gf.culprit_player_id.split('_').pop() ||
+                  '';
                 const labelText =
                   gf.danger_reduction_pct > 0
                     ? `Ghost -${gf.danger_reduction_pct.toFixed(1)}%`
@@ -902,14 +909,14 @@ export const TacticalPitch: React.FC<TacticalPitchProps> = React.memo(({
                     />
                     <text
                       x={gx}
-                      y={gy + 0.65}
+                      y={gy + 0.55}
                       fill="#F5F0E6"
-                      fontSize="1.35"
+                      fontSize={ghostTag.length >= 3 ? '1.0' : '1.3'}
                       fontWeight="bold"
                       fontFamily="sans-serif"
                       textAnchor="middle"
                     >
-                      {jersey}
+                      {ghostTag}
                     </text>
                     {/* Reduction label pill */}
                     <rect

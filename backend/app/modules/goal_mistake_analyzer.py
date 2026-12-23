@@ -16,6 +16,7 @@ Epistemic & Scientific Rules:
 - Distinguishes measured tracking observations from model-derived scores and coaching interpretations.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
@@ -25,6 +26,7 @@ from app.core.pitch_control import PitchControlEngine
 from app.modules.defensive_vulnerability import DefensiveVulnerabilityDetector
 from app.modules.pressing import PressingIntelligenceAnalyzer
 from app.modules.tactical_decision import TacticalDecisionIntelligenceEngine
+from app.modules.tactical_role_labels import assign_sequence_role_labels
 
 
 GOAL_CENTER_Y = PITCH_DIMS.width / 2.0  # 34.0 m on 105m x 68m pitch
@@ -163,6 +165,35 @@ def _fmt_jersey(player_id: Optional[str]) -> str:
         return "unknown"
     parts = player_id.split("_")
     return f"{parts[0]} #{parts[-1]}" if len(parts) >= 2 else f"#{parts[-1]}"
+
+
+def _replace_ids_with_roles(
+    text: str,
+    role_labels: Dict[str, Dict[str, str]],
+) -> str:
+    """Replaces raw tracker IDs (Home_52, Home #52, Home Defender #52) with spatial role labels."""
+    if not text or not role_labels:
+        return text
+    out = text
+    # Sort longest IDs first so Home_12 is replaced before Home_1
+    for pid in sorted(role_labels.keys(), key=len, reverse=True):
+        info = role_labels[pid]
+        full = info["full_label"]
+        poss = info["possessive_label"]
+        parts = pid.split("_")
+        if len(parts) >= 2:
+            team = re.escape(parts[0])
+            num = re.escape(parts[-1])
+            # Possessive forms first: "Home_52's", "Home Defender #52's", "Home #52's"
+            out = re.sub(rf"\b{team}\s+Defender\s+#{num}'s\b", poss, out, flags=re.IGNORECASE)
+            out = re.sub(rf"\b{team}\s+#{num}'s\b", poss, out, flags=re.IGNORECASE)
+            out = re.sub(rf"\b{re.escape(pid)}'s\b", poss, out, flags=re.IGNORECASE)
+            # Plain forms
+            out = re.sub(rf"\b{team}\s+Defender\s+#{num}\b", full, out, flags=re.IGNORECASE)
+            out = re.sub(rf"\b{team}\s+#{num}\b", full, out, flags=re.IGNORECASE)
+        out = re.sub(rf"\b{re.escape(pid)}\b", full, out, flags=re.IGNORECASE)
+    # Clean any accidental double possessive like "Home Right-Back's" -> keep natural grammar
+    return out
 
 
 @dataclass
@@ -380,6 +411,7 @@ class GoalConcededMistakeAnalyzer:
         goal_frame: Optional[int] = None,
         defending_goal_x: Optional[float] = None,
         events: Optional[List[Dict[str, Any]]] = None,
+        use_tactical_roles: bool = False,
     ) -> Dict[str, Any]:
         """
         Performs multi-factor defensive mistake analysis on a conceded goal sequence.
@@ -390,6 +422,8 @@ class GoalConcededMistakeAnalyzer:
             goal_frame: Optional explicit shot/goal frame number.
             defending_goal_x: Optional goal-line X coordinate (0.0 or 105.0). Inferred if omitted.
             events: Optional list of synchronized event dicts.
+            use_tactical_roles: When True (e.g. uploaded `vid_*` clips), replaces raw tracker
+                IDs in user-facing copy with deterministic spatial tactical role labels.
 
         Returns:
             Structured, evidence-linked mistake intelligence dictionary.
@@ -428,6 +462,7 @@ class GoalConcededMistakeAnalyzer:
                 "scorer_approach": None,
                 "goal_finish": None,
                 "simple_summary": None,
+                "player_role_labels": {},
                 "defensive_accountability": [],
                 "timeline": [],
                 "summary": "No tracking frames were provided; goal-conceded mistake analysis could not be performed.",
@@ -484,6 +519,7 @@ class GoalConcededMistakeAnalyzer:
                 "scorer_approach": None,
                 "goal_finish": None,
                 "simple_summary": None,
+                "player_role_labels": {},
                 "defensive_accountability": [],
                 "timeline": [],
                 "summary": "Fewer than 3 defending players tracked; structural mistake attribution is unreliable and was suppressed.",
@@ -491,6 +527,13 @@ class GoalConcededMistakeAnalyzer:
             }
 
         gk_id = self.identify_goalkeeper(ordered_frames, defending_team, resolved_goal_x)
+        att_gk_id = self.identify_goalkeeper(ordered_frames, attacking_team, PITCH_DIMS.length - resolved_goal_x)
+        player_role_labels = assign_sequence_role_labels(
+            ordered_frames,
+            defending_team=defending_team,
+            defending_goal_x=resolved_goal_x,
+            goalkeeper_ids={defending_team: gk_id, attacking_team: att_gk_id},
+        )
         ctx = self._extract_goal_context(ordered_frames, events, attacking_team, goal_frame)
         resolved_goal_frame = ctx["goal_frame"]
         shot_event = ctx["shot_event"]
@@ -738,6 +781,68 @@ class GoalConcededMistakeAnalyzer:
             goal_x_inferred=goal_x_inferred,
         )
 
+        # Always attach role metadata on mistakes/ghost/bypass/options for UI & Pro inspection
+        for m in mistakes:
+            m["involved_defenders_display"] = [
+                {
+                    "player_id": pid,
+                    "display_label": player_role_labels.get(pid, {}).get("full_label", _fmt_jersey(pid)),
+                    "short_code": player_role_labels.get(pid, {}).get("short_code", pid.split("_")[-1]),
+                }
+                for pid in (m.get("involved_defenders") or [])
+            ]
+            gf = m.get("ghost_fix")
+            if gf and gf.get("culprit_player_id"):
+                cpid = gf["culprit_player_id"]
+                info = player_role_labels.get(cpid, {})
+                gf["display_label"] = info.get("full_label", _fmt_jersey(cpid))
+                gf["short_code"] = info.get("short_code", cpid.split("_")[-1])
+        if scorer_approach:
+            for b in scorer_approach.get("defenders_bypassed") or []:
+                bpid = b.get("player_id", "")
+                info = player_role_labels.get(bpid, {})
+                b["display_label"] = info.get("full_label", _fmt_jersey(bpid))
+                b["short_code"] = info.get("short_code", b.get("jersey", ""))
+        if moment_chances:
+            for opt in moment_chances.get("options") or []:
+                tpid = opt.get("target_player_id")
+                if tpid:
+                    info = player_role_labels.get(tpid, {})
+                    opt["display_label"] = info.get("full_label", _fmt_jersey(tpid))
+                    opt["short_code"] = info.get("short_code", opt.get("target_jersey", ""))
+                    if use_tactical_roles and opt.get("action_type") == "PASS" and info.get("full_label"):
+                        opt["label"] = f"Pass → {info['full_label']}"
+
+        # When use_tactical_roles=True (uploaded videos), rewrite all prose copy to natural TV commentary
+        if use_tactical_roles and player_role_labels:
+            for m in mistakes:
+                m["title"] = _replace_ids_with_roles(m.get("title", ""), player_role_labels)
+                m["tactical_explanation"] = _replace_ids_with_roles(m.get("tactical_explanation", ""), player_role_labels)
+                gf = m.get("ghost_fix")
+                if gf:
+                    gf["recommendation"] = _replace_ids_with_roles(gf.get("recommendation", ""), player_role_labels)
+            if escape_breakdown:
+                escape_breakdown["tactical_story"] = _replace_ids_with_roles(
+                    escape_breakdown.get("tactical_story", ""), player_role_labels
+                )
+                for mech in escape_breakdown.get("escape_mechanisms") or []:
+                    mech["detail"] = _replace_ids_with_roles(mech.get("detail", ""), player_role_labels)
+                for st in escape_breakdown.get("timeline_steps") or []:
+                    st["headline"] = _replace_ids_with_roles(st.get("headline", ""), player_role_labels)
+                    st["detail"] = _replace_ids_with_roles(st.get("detail", ""), player_role_labels)
+            if goal_finish:
+                goal_finish["approach_to_goal_story"] = _replace_ids_with_roles(
+                    goal_finish.get("approach_to_goal_story", ""), player_role_labels
+                )
+            if simple_summary:
+                simple_summary["headline"] = _replace_ids_with_roles(simple_summary.get("headline", ""), player_role_labels)
+                for ch in simple_summary.get("story_chapters") or []:
+                    ch["body"] = _replace_ids_with_roles(ch.get("body", ""), player_role_labels)
+                for tk in simple_summary.get("key_takeaways") or []:
+                    tk["text"] = _replace_ids_with_roles(tk.get("text", ""), player_role_labels)
+            summary = _replace_ids_with_roles(summary, player_role_labels)
+            primary_mistake = mistakes[0] if mistakes else None
+
         limitations = [
             "Anonymous Metrica tracking identifiers are used; no real-world player names or tactical assignments are known.",
             "Mistake attribution reflects measured spatial proximity, kinematics, and model-derived pressure/pitch-control metrics; it cannot observe verbal communication, coaching instructions, or ball-watching orientation.",
@@ -780,6 +885,7 @@ class GoalConcededMistakeAnalyzer:
             "scorer_approach": scorer_approach,
             "goal_finish": goal_finish,
             "simple_summary": simple_summary,
+            "player_role_labels": player_role_labels,
             "defensive_accountability": accountability,
             "timeline": timeline,
             "summary": summary,

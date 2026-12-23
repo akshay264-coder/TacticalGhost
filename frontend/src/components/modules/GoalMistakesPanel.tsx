@@ -38,6 +38,11 @@ const formatJersey = (playerId: string) => {
   return `#${parts[parts.length - 1]}`;
 };
 
+const formatRoleOrJersey = (
+  playerId: string,
+  roleLabels?: Record<string, { role: string; short_code: string; full_label: string; possessive_label: string }>
+) => roleLabels?.[playerId]?.full_label || formatJersey(playerId);
+
 const formatMistakeType = (type: string) =>
   type
     .toLowerCase()
@@ -611,7 +616,7 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
                       className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-red-50 border border-red-200 text-red-700 font-bold"
                       title={`Gap grew ${b.min_gap_m.toFixed(1)}m → ${b.final_gap_m.toFixed(1)}m at ${b.timestamp_label}`}
                     >
-                      Beat #{b.jersey} ({b.how_bypassed.replace(/_/g, ' ')})
+                      Beat {b.display_label || analysis.player_role_labels?.[b.player_id]?.full_label || `#${b.jersey}`} ({b.how_bypassed.replace(/_/g, ' ')})
                     </span>
                   ))}
                 </div>
@@ -797,7 +802,9 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
                       </span>
                       {mistake.involved_defenders.length > 0 && (
                         <span className="px-1.5 py-0.5 rounded bg-red-50 border border-red-200 text-red-700 font-bold">
-                          {defendingTeam}: {mistake.involved_defenders.map(formatJersey).join(', ')}
+                          {mistake.involved_defenders
+                            .map((id) => formatRoleOrJersey(id, analysis.player_role_labels))
+                            .join(', ')}
                         </span>
                       )}
                       {mistake.chance_delta_pct !== undefined && mistake.chance_delta_pct > 0 && (
@@ -827,7 +834,8 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
                       <div className="bg-[#FAF7F2] border border-[#E5E0D8] rounded-lg p-2 space-y-1">
                         <div className="flex items-center justify-between text-[10px] font-mono text-[#525252]">
                           <span>
-                            Ctrl before: <strong className="text-[#171717]">{(gf.attacking_control_before * 100).toFixed(1)}%</strong>
+                            {gf.display_label || formatRoleOrJersey(gf.culprit_player_id, analysis.player_role_labels)} • Ctrl:{' '}
+                            <strong className="text-[#171717]">{(gf.attacking_control_before * 100).toFixed(1)}%</strong>
                           </span>
                           <span className="text-[#F28C28] font-bold">→</span>
                           <span>
@@ -850,7 +858,9 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
             <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#F28C28]" />
             <span>
               Anonymous tracking IDs used. Ghost fixes hold all other players constant using Spearman TTI pitch control
-              {analysis.goalkeeper_id ? ` (GK ${formatJersey(analysis.goalkeeper_id)} excluded from outfield line errors)` : ''}.
+              {analysis.goalkeeper_id
+                ? ` (${formatRoleOrJersey(analysis.goalkeeper_id, analysis.player_role_labels)} excluded from outfield line errors)`
+                : ''}.
             </span>
           </div>
         </>

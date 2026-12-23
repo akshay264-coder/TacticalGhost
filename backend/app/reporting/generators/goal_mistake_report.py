@@ -46,6 +46,7 @@ def _render_goal_mistake_pitch_svg(
     analysis: Dict[str, Any],
     defending_team: str,
     title: str = "Scorer Approach & Counterfactual Ghost Fix",
+    use_roles: bool = False,
 ) -> str:
     """Renders a self-contained 105m x 68m SVG pitch diagram for the goal dossier."""
     w, h = 700, 450
@@ -118,7 +119,13 @@ def _render_goal_mistake_pitch_svg(
             ax, ay = sx(ap["x"]), sy(ap["y"])
             gx, gy = sx(gp["x"]), sy(gp["y"])
             red_pct = _finite(top_ghost.get("danger_reduction_pct"), 0.0)
-            culprit_lbl = _format_jersey(str(top_ghost.get("culprit_player_id", "")))
+            cpid = str(top_ghost.get("culprit_player_id", ""))
+            role_labels = analysis.get("player_role_labels") or {}
+            culprit_lbl = (
+                top_ghost.get("display_label")
+                or (role_labels.get(cpid, {}).get("full_label") if use_roles else None)
+                or _format_jersey(cpid)
+            )
             parts.append(
                 f'<line x1="{ax:.1f}" y1="{ay:.1f}" x2="{gx:.1f}" y2="{gy:.1f}" '
                 f'stroke="#F28C28" stroke-width="2.2" stroke-dasharray="5,3" marker-end="url(#gmGhostArrow)"/>'
@@ -191,6 +198,7 @@ class GoalMistakeReportGenerator:
                 closest_f = min(frames, key=lambda f: abs(float(f["time_s"]) - float(goal_ts)))
                 resolved_goal_frame = int(closest_f["frame"])
 
+        use_roles = target_seq_id.startswith("vid_")
         analyzer = GoalConcededMistakeAnalyzer()
         analysis = analyzer.analyze_conceded_goal(
             frames=frames,
@@ -198,7 +206,14 @@ class GoalMistakeReportGenerator:
             goal_frame=resolved_goal_frame,
             defending_goal_x=resolved_goal_x,
             events=events,
+            use_tactical_roles=use_roles,
         )
+        role_labels = analysis.get("player_role_labels") or {}
+
+        def _fmt_player(pid: str) -> str:
+            if use_roles and pid in role_labels:
+                return role_labels[pid]["full_label"]
+            return _format_jersey(pid)
 
         simple = analysis.get("simple_summary") or {}
         headline = simple.get("headline") or f"Defensive breakdown analysis for {def_team} in {target_seq_id}."
@@ -229,6 +244,7 @@ class GoalMistakeReportGenerator:
             analysis=analysis,
             defending_team=def_team,
             title=f"{def_team} Conceded Goal — Approach Path & Ghost Fix ({goal_ts_label})",
+            use_roles=use_roles,
         )
         viz_pitch = ReportVisualization(
             viz_id="viz_goal_mistake_pitch",
@@ -307,7 +323,7 @@ class GoalMistakeReportGenerator:
             for m in mistakes:
                 m_name = _format_label(str(m.get("mistake_type", "UNKNOWN")))
                 m_time = str(m.get("timestamp_label") or "--:--.-")
-                culprits = ", ".join(_format_jersey(pid) for pid in (m.get("involved_defenders") or [])) or "None"
+                culprits = ", ".join(_fmt_player(pid) for pid in (m.get("involved_defenders") or [])) or "None"
                 sev = f"{m.get('severity', 'LOW')} ({_finite(m.get('severity_score'), 0.0):.2f})"
                 chance_delta = f"+{_finite(m.get('chance_delta_pct'), 0.0):.1f}%"
                 gf = m.get("ghost_fix")
@@ -361,7 +377,7 @@ class GoalMistakeReportGenerator:
         bypassed = approach.get("defenders_bypassed") or []
         bypassed_md = (
             "\n".join(
-                f"- **{_format_jersey(b.get('player_id', ''))}:** {_format_label(b.get('how_bypassed', ''))} "
+                f"- **{_fmt_player(b.get('player_id', ''))}:** {_format_label(b.get('how_bypassed', ''))} "
                 f"at {b.get('timestamp_label', '--:--.-')} (gap grew {_finite(b.get('min_gap_m')):.1f}m to {_finite(b.get('final_gap_m')):.1f}m)"
                 for b in bypassed
             )
@@ -437,7 +453,11 @@ class GoalMistakeReportGenerator:
 
         limitations = [
             "Goal Chance % is a deterministic geometric threat heuristic (open angle, distance, blockers, and control), NOT a calibrated historical Expected Goals (xG) model.",
-            "Player identities use anonymous tracking IDs (e.g., Home_10, Away_24) rather than real-world player names.",
+            (
+                "Player labels reflect deterministic spatial tactical roles inferred from median pitch positions rather than real-world player names."
+                if use_roles
+                else "Player identities use anonymous tracking IDs (e.g., Home_10, Away_24) rather than real-world player names."
+            ),
             "Counterfactual Ghost Fixes evaluate Spearman (2018) pitch control while holding all other teammates and opponents fixed.",
         ]
         if target_seq_id.startswith("vid_"):
@@ -468,7 +488,7 @@ class GoalMistakeReportGenerator:
             recommendations.append(
                 ReportRecommendation(
                     recommendation_id=f"rec_gm_{idx + 1}",
-                    headline=f"Correct {_format_jersey(str(gf.get('culprit_player_id', '')))} Positioning (-{red_pct:.1f}% danger)",
+                    headline=f"Correct {_fmt_player(str(gf.get('culprit_player_id', '')))} Positioning (-{red_pct:.1f}% danger)",
                     details=str(gf.get("recommendation", "Recover toward the active scoring lane earlier.")),
                     priority="HIGH" if m.get("severity") == "HIGH" else "MEDIUM",
                     target_team=def_team,

@@ -1648,7 +1648,15 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                           const isHome = pid.startsWith('Home_');
                           const isCulprit = culpritIds.has(pid);
                           const jersey = pid.split('_').pop() || '';
-                          const shortTag = `${isHome ? 'H' : 'A'}${jersey}`;
+                          const framePlayer = [...currentFrame.home_players, ...currentFrame.away_players].find(
+                            (p) => p.player_id === pid
+                          );
+                          const roleInfo = mistakesAnalysis?.player_role_labels?.[pid];
+                          const shortTag = framePlayer?.short_role || roleInfo?.short_code || `${isHome ? 'H' : 'A'}${jersey}`;
+                          const fullLabel = framePlayer?.display_label || roleInfo?.full_label || `${isHome ? 'Home' : 'Away'} #${jersey}`;
+                          const culpritCallout = `KEY ERROR • ${fullLabel}`;
+                          const calloutW = Math.min(0.42, Math.max(0.2, culpritCallout.length * 0.0115));
+                          const tagW = Math.max(0.038, shortTag.length * 0.013 + 0.012);
                           const cx = (x1 + x2) / 2;
                           const cy = (y1 + y2) / 2;
                           const stroke = isCulprit ? '#ef4444' : isHome ? (selectedHomeCluster?.hex_color || '#3b82f6') : '#94a3b8';
@@ -1682,9 +1690,9 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                               {isCulprit ? (
                                 <g>
                                   <rect
-                                    x={Math.max(0.005, Math.min(0.79, cx - 0.1))}
+                                    x={Math.max(0.005, Math.min(0.995 - calloutW, cx - calloutW / 2))}
                                     y={Math.max(0.008, y1 - 0.052)}
-                                    width={0.2}
+                                    width={calloutW}
                                     height={0.04}
                                     rx={0.008}
                                     fill="#171717"
@@ -1692,15 +1700,15 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                                     strokeWidth="0.003"
                                   />
                                   <text
-                                    x={Math.max(0.105, Math.min(0.89, cx))}
+                                    x={Math.max(0.005 + calloutW / 2, Math.min(0.995 - calloutW / 2, cx))}
                                     y={Math.max(0.034, y1 - 0.025)}
                                     fill="#F5F0E6"
-                                    fontSize="0.021"
+                                    fontSize="0.019"
                                     fontWeight="bold"
                                     fontFamily="sans-serif"
                                     textAnchor="middle"
                                   >
-                                    {`KEY ERROR • Home #${jersey}`}
+                                    {culpritCallout}
                                   </text>
                                 </g>
                               ) : (
@@ -1708,17 +1716,17 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                                   <rect
                                     x={x1}
                                     y={Math.max(0, y1 - 0.032)}
-                                    width={0.038}
+                                    width={tagW}
                                     height={0.028}
                                     rx={0.006}
                                     fill={isHome ? '#1d4ed8' : '#171717'}
-                                    opacity={0.78}
+                                    opacity={0.82}
                                   />
                                   <text
-                                    x={x1 + 0.019}
+                                    x={x1 + tagW / 2}
                                     y={Math.max(0.02, y1 - 0.011)}
                                     fill="#ffffff"
-                                    fontSize="0.018"
+                                    fontSize="0.0165"
                                     fontWeight="bold"
                                     fontFamily="monospace"
                                     textAnchor="middle"

@@ -19,7 +19,8 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from app.core.pitch import PITCH_DIMS, compute_kinematics
-from app.modules.goal_mistake_analyzer import GoalConcededMistakeAnalyzer
+from app.modules.goal_mistake_analyzer import GoalConcededMistakeAnalyzer, infer_defending_goal_x
+from app.modules.tactical_role_labels import assign_sequence_role_labels
 from app.modules.video_ingestion.homography import PitchHomographyCalibrator
 from app.modules.video_ingestion.team_classifier import (
     assign_track_teams,
@@ -1062,6 +1063,34 @@ class VideoTrackerPipeline:
                     }
                 )
 
+            # Compute deterministic spatial role labels & stamp display_label/short_role onto tracking.json
+            resolved_def_goal_x: Optional[float] = None
+            if home_defending_side == "left":
+                resolved_def_goal_x = 0.0 if defending_team == "Home" else PITCH_DIMS.length
+            elif home_defending_side == "right":
+                resolved_def_goal_x = PITCH_DIMS.length if defending_team == "Home" else 0.0
+
+            roles_goal_x = (
+                resolved_def_goal_x
+                if resolved_def_goal_x is not None
+                else infer_defending_goal_x(frames_out, defending_team=defending_team)
+            )
+            att_team = "Away" if defending_team == "Home" else "Home"
+            gk_def_id = self.mistake_analyzer.identify_goalkeeper(frames_out, defending_team, roles_goal_x)
+            gk_att_id = self.mistake_analyzer.identify_goalkeeper(frames_out, att_team, PITCH_DIMS.length - roles_goal_x)
+            role_labels = assign_sequence_role_labels(
+                frames_out,
+                defending_team=defending_team,
+                defending_goal_x=roles_goal_x,
+                goalkeeper_ids={defending_team: gk_def_id, att_team: gk_att_id},
+            )
+            for f_out in frames_out:
+                for p_entry in f_out["home_players"] + f_out["away_players"]:
+                    info = role_labels.get(p_entry["player_id"])
+                    if info:
+                        p_entry["display_label"] = info["full_label"]
+                        p_entry["short_role"] = info["short_code"]
+
             tracking_payload = {
                 "analysis_run_id": active_run_id,
                 "home_cluster_id": int(home_cluster_id),
@@ -1071,6 +1100,7 @@ class VideoTrackerPipeline:
                 "fps": effective_fps,
                 "pitch_dimensions": {"length": PITCH_DIMS.length, "width": PITCH_DIMS.width},
                 "events": [],
+                "player_role_labels": role_labels,
                 "frames": frames_out,
             }
             # Guard against an older background run clobbering a newer reconfigure run
@@ -1088,12 +1118,6 @@ class VideoTrackerPipeline:
                 calibration=cal_info,
                 clusters=clusters,
             )
-
-            resolved_def_goal_x: Optional[float] = None
-            if home_defending_side == "left":
-                resolved_def_goal_x = 0.0 if defending_team == "Home" else PITCH_DIMS.length
-            elif home_defending_side == "right":
-                resolved_def_goal_x = PITCH_DIMS.length if defending_team == "Home" else 0.0
 
             resolved_goal_frame: Optional[int] = None
             if goal_timestamp_s is not None and frames_out:
@@ -1113,6 +1137,7 @@ class VideoTrackerPipeline:
                 goal_frame=resolved_goal_frame,
                 defending_goal_x=resolved_def_goal_x,
                 events=[],
+                use_tactical_roles=True,
             )
             mistakes_payload["analysis_run_id"] = active_run_id
             latest_status = self.store.get_status(job_id) or {}

@@ -1,3 +1,10 @@
+export interface PlayerRoleLabel {
+  role: string;
+  short_code: string;
+  full_label: string;
+  possessive_label: string;
+}
+
 export interface PlayerPos {
   player_id: string;
   jersey_number: string;
@@ -9,6 +16,8 @@ export interface PlayerPos {
   speed: number;
   acceleration?: number;
   cumulative_distance_m?: number;
+  display_label?: string;
+  short_role?: string;
 }
 
 export interface BallPos {
@@ -275,6 +284,8 @@ export interface GhostFix {
   attacking_control_after: number;
   danger_reduction_pct: number;
   recommendation: string;
+  display_label?: string;
+  short_code?: string;
 }
 
 export interface GoalMistakeItem {
@@ -317,6 +328,8 @@ export interface MomentOption {
   goal_chance_pct: number;
   xt_gain: number;
   risk_level: string;
+  display_label?: string;
+  short_code?: string;
 }
 
 export interface MomentChances {
@@ -339,6 +352,8 @@ export interface DefenderBypassed {
   min_gap_m: number;
   final_gap_m: number;
   how_bypassed: string;
+  display_label?: string;
+  short_code?: string;
 }
 
 export interface ApproachPathPoint {
@@ -482,6 +497,7 @@ export interface GoalMistakeAnalysis {
   scorer_approach?: ScorerApproach | null;
   goal_finish?: GoalFinish | null;
   simple_summary?: SimpleSummary | null;
+  player_role_labels?: Record<string, PlayerRoleLabel>;
   defensive_accountability: DefensiveAccountabilityRow[];
   timeline: Array<Record<string, any>>;
   summary: string;
