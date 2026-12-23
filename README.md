@@ -9,7 +9,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178c6.svg)](https://typescriptlang.org)
 [![Vite](https://img.shields.io/badge/Vite-5.4-646cff.svg)](https://vitejs.dev)
 [![Tailwind CSS](https://img.shields.io/badge/TailwindCSS-3.4-38bdf8.svg)](https://tailwindcss.com)
-[![Tests](https://img.shields.io/badge/Tests-134%20Passed-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-159%20Passed-brightgreen.svg)]()
 [![OpenCV](https://img.shields.io/badge/OpenCV-5.0+-red.svg)](https://opencv.org)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
 
@@ -40,7 +40,9 @@ TacticalGhost/
 │   │   │   ├── routes_opponent.py     # Multi-Match Opponent Analysis Engine
 │   │   │   ├── routes_scouting.py     # Player Scouting & 9 Tactical Archetypes
 │   │   │   ├── routes_coach.py        # Coach Decision Support System (12 Endpoints)
-│   │   │   ├── routes_reporting.py    # Automated Professional Reporting Engine (10 Endpoints)
+│   │   │   ├── routes_reporting.py    # Automated Professional Reporting Engine (8 Report Types)
+│   │   │   ├── routes_cross_goal.py   # SQLite Cross-Goal Analytics & CSV Export
+│   │   │   ├── routes_video_ingestion.py # Video Mistake Lab Upload & Analysis API
 │   │   │   └── routes_video.py        # Phase 21 Video-to-Tracking Intelligence Engine (12 Endpoints)
 │   │   ├── core/
 │   │   │   ├── pitch.py               # 105m x 68m FIFA pitch geometry & kinematics
@@ -52,6 +54,9 @@ TacticalGhost/
 │   │   │   ├── pressing.py            # Module 3: Closing velocity & cover shadows
 │   │   │   ├── player_interactions.py # Module 4: Passing viability & synergy networks
 │   │   │   ├── tactical_decision.py   # Module 5: Counterfactuals & Expected Threat (xT)
+│   │   │   ├── goal_mistake_analyzer.py # Goal-Conceded Mistake & Counterfactual Ghost Fix Engine
+│   │   │   ├── analytics_db.py        # SQLite Cross-Goal Warehouse (CTEs + RANK() Window SQL)
+│   │   │   ├── video_ingestion/       # YOLOv8, HSV Turf Masking, Lab K-Means & Homography
 │   │   │   ├── pattern/               # Pattern detection, overload & transition analysis
 │   │   │   ├── multi_match/           # Cross-match DNA, evolution & squad profiles
 │   │   │   ├── scouting/              # Scouting metrics, radar plots & role taxonomy
@@ -63,13 +68,15 @@ TacticalGhost/
 │   │   ├── videos/                    # Uploaded match recordings (MP4, MOV, WebM)
 │   │   ├── video_jobs/                # Video tracking JSONs, calibration & insights
 │   │   └── reports/                   # Persistent storage for generated dossiers
-│   ├── tests/                         # 134 pytest unit and integration tests (14 dedicated Phase 21 tests)
+│   │   └── tactical_analytics.db      # Local SQLite cross-goal warehouse (gitignored)
+│   ├── tests/                         # 159 pytest unit and integration tests
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
 │   │   ├── components/
 │   │   │   ├── dashboard/             # Main Executive Portfolio Dashboard
-│   │   │   ├── video/                 # Phase 21 Video Intelligence Centre
+│   │   │   ├── video/                 # Video Intelligence Centre & Video Mistake Lab
+│   │   │   ├── analytics/             # Cross-Goal Mistake Intelligence Dashboard
 │   │   │   ├── pitch/TacticalPitch.tsx # 2D Interactive Pitch (105m x 68m Canvas)
 │   │   │   ├── controls/              # Playback, timeline scrubbing & layer toggles
 │   │   │   ├── comparison/            # Dual-Pitch Multi-Sequence Comparison
@@ -99,7 +106,7 @@ TacticalGhost/
 | **Frontend Framework** | React 18, TypeScript 5.6, Vite 5.4 | Real-time 25 Hz coordinate rendering, state management, SPA |
 | **Styling & UI System** | Tailwind CSS 3.4, Lucide Icons | Warm Cream (`#F5F0E6`) & Orange Accent (`#F28C28`) design system |
 | **Reporting System** | Jinja2, WeasyPrint, pure SVG | Deterministic HTML/PDF/JSON tactical dossier compilation |
-| **Quality Assurance** | Pytest, TypeScript Strict Mode | 134 backend tests, 0 TypeScript compile errors |
+| **Quality Assurance** | Pytest, TypeScript Strict Mode | 159 backend tests, 0 TypeScript compile errors |
 
 ---
 
@@ -268,14 +275,39 @@ TacticalGhost incorporates a complete report generation engine capable of export
 2. **Vector A4 PDF**: Multi-page publication-quality documents formatted with page numbers, section headers, and print styling.
 3. **Machine-Readable JSON**: Complete structured data output matching strict Pydantic schemas for downstream data pipelines.
 
-### Supported Report Types:
+### Supported Report Types (8):
 - `MATCH_INTELLIGENCE`: Comprehensive single-match tactical autopsy.
-- `POST_MATCH_ANALYSIS`: Performance review, off-ball effectiveness, and transition analysis.
-- `TACTICAL_PREPARATION`: Pre-match opponent scouting and exploitation playbook.
+- `TACTICAL_ANALYSIS`: Pattern intelligence and multi-sequence overload review.
 - `OPPONENT_ANALYSIS`: Multi-match DNA, pressing vulnerability, and build-up patterns.
+- `COACH_STRATEGY`: Formation comparison, substitution simulations, and match plan.
 - `PLAYER_SCOUTING`: Tactical profile, role suitability, and comparison radar.
-- `COACH_DECISION_STRATEGY`: Formation comparison, substitution simulations, and match plan.
+- `MULTI_MATCH_COMPARISON`: Cross-match compatibility and tactical DNA divergence.
 - `EXECUTIVE_SUMMARY`: High-level tactical digest for technical directors and sporting leadership.
+- `goal_mistake_dossier`: One-click conceded-goal PDF/HTML/JSON dossier featuring Match-of-the-Day summary, 4-chapter `MM:SS` timeline, mistake/Ghost Fix table, pitch SVG diagram, scorer approach geometry, and cross-goal SQLite context.
+
+---
+
+## 9.1 Video Mistake Lab & Goal-Conceded Intelligence
+
+TacticalGhost extends optical tracking analysis directly to short uploaded match clips (`.mp4`, `.mov`, `.m4v`, `.webm`):
+
+1. **Video Mistake Lab Pipeline (`backend/app/modules/video_ingestion/`):**
+   - **Object Detection & Turf Masking:** Supports YOLOv8 detection (`ultralytics`) with HSV green-turf foot-point filtering to exclude crowd, staff, and LED boards.
+   - **Jersey Colour Team Clustering:** Masks turf pixels in the upper-torso crop and clusters outfield players in CIE Lab colour space with K-Means (`n_clusters=2`), excluding referee/goalkeeper outliers.
+   - **Clip Trimmer & Shot Isolation:** Interactive in-app `[start_time_s, end_time_s]` clip window (up to 45s) with `/preview-window` team re-detection and HSV histogram correlation (`< 0.65`) camera-cut isolation so mistakes are never mixed across replay angles.
+   - **Defending-Half Auto-Calibration:** Maps auto-trapezoid homography directly onto the selected defending half (`x ∈ [0, 58]` left or `[47, 105]` right), alongside optional manual 4-point pitch calibration.
+
+2. **Goal-Conceded Mistake Intelligence & Counterfactual Ghost Fix (`goal_mistake_analyzer.py`):**
+   - Reuses `DefensiveVulnerabilityDetector`, `PressingIntelligenceAnalyzer`, and Spearman `PitchControlEngine` across both Metrica curated goals (e.g., `seq_g2_goal_away`) and uploaded `vid_*` clips.
+   - Dynamically recomputes `Home` vs `Away` defensive perspectives (automatically flipping `defending_goal_x` on `vid_*` sequences).
+   - Computes **counterfactual Ghost Fixes** by shifting only the primary culprit outfield defender (goalkeeper excluded) and measuring the resulting drop in attacking pitch control (`danger_reduction_pct`).
+   - Offers **`Simple Breakdown`** (default plain-English Match-of-the-Day headline, threat verdict, and 4 clickable `MM:SS` chapters) and **`Pro Analytics`** (`escape_breakdown`, live heuristic Goal Chance % sparkline, attacker decision options, and scorer approach path with `min_gap_m <= 10.0m` bypass filtering).
+   - **Epistemic Note:** Goal Chance % is a deterministic geometric threat heuristic (distance, open goal angle, blockers, control) — **not** calibrated historical Expected Goals (xG).
+
+3. **SQLite Cross-Goal Analytics Warehouse (`analytics_db.py`):**
+   - Zero-dependency Python stdlib `sqlite3` database (`backend/data/tactical_analytics.db`, gitignored) with 3 normalized tables (`goal_analyses`, `mistake_records`, `escape_records`) and `ON DELETE CASCADE` foreign keys.
+   - Uses SQL CTEs and `RANK() OVER (...)` window functions to rank recurring mistake types by occurrences, `%` share, average chance spike, and average Ghost Fix reduction.
+   - Exposes `GET /api/analytics/cross-goal/summary`, `POST /api/analytics/cross-goal/sync`, and formula-safe CSV streaming at `GET /api/analytics/cross-goal/export.csv`.
 
 ---
 
@@ -283,8 +315,8 @@ TacticalGhost incorporates a complete report generation engine capable of export
 
 TacticalGhost maintains an extensive, regression-free automated test suite:
 
-- **Backend Pytest Suite**: **120 / 120 tests passing** in `51.08s` (`pytest backend/tests -v`).
-- **Frontend Production Build**: **0 TypeScript errors**, bundled cleanly via Vite in `9.79s`.
+- **Backend Pytest Suite**: **159 / 159 tests passing** (`.venv\Scripts\python.exe -m pytest backend/tests -q`).
+- **Frontend Production Build**: **0 TypeScript errors**, bundled cleanly via Vite (`npm run build --prefix frontend`).
 - **Validation Rules**:
   - `Rule 7 & 9`: Defender closing velocity ($v > 2.5\text{ m/s}$) and time-to-contact ($TTC < 2.5\text{ s}$) required for pressing classification. Proximity alone is never counted.
   - `Rule 8`: Defensive line gaps evaluated contextually with ball carrier pressure and passing feasibility.
@@ -299,6 +331,18 @@ TacticalGhost maintains an extensive, regression-free automated test suite:
 - Python 3.13+
 - Node.js 18+ and npm
 - Google Chrome (optional, for headless report screenshot capture)
+
+### Quick Start (Windows PowerShell)
+```powershell
+# 1. Run backend test suite
+.venv\Scripts\python.exe -m pytest backend/tests -q
+
+# 2. Start FastAPI backend (Terminal 1)
+.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --port 8000 --reload
+
+# 3. Start React + Vite frontend (Terminal 2)
+npm run dev --prefix frontend -- --port 3000 --host 127.0.0.1
+```
 
 ### Backend Setup
 ```bash

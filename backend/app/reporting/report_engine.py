@@ -23,6 +23,7 @@ from app.reporting.generators.coach_report import CoachStrategyReportGenerator
 from app.reporting.generators.scouting_report import PlayerScoutingReportGenerator
 from app.reporting.generators.comparison_report import MultiMatchComparisonReportGenerator
 from app.reporting.generators.executive_report import ExecutiveSummaryReportGenerator
+from app.reporting.generators.goal_mistake_report import GoalMistakeReportGenerator
 from app.reporting.exporters.html_exporter import HtmlReportExporter
 from app.reporting.exporters.pdf_exporter import PdfReportExporter
 from app.reporting.exporters.json_exporter import JsonReportExporter
@@ -41,7 +42,7 @@ class TacticalReportingEngine:
         self.ctx = context or ReportingContext()
         self.registry = registry or ReportRegistry()
 
-        # Initialize the 7 specialized generators
+        # Initialize the 8 specialized generators
         self.generators = {
             ReportType.MATCH_INTELLIGENCE: MatchIntelligenceReportGenerator(self.ctx),
             ReportType.TACTICAL_ANALYSIS: TacticalAnalysisReportGenerator(self.ctx),
@@ -49,7 +50,8 @@ class TacticalReportingEngine:
             ReportType.COACH_STRATEGY: CoachStrategyReportGenerator(self.ctx),
             ReportType.PLAYER_SCOUTING: PlayerScoutingReportGenerator(self.ctx),
             ReportType.MULTI_MATCH_COMPARISON: MultiMatchComparisonReportGenerator(self.ctx),
-            ReportType.EXECUTIVE_SUMMARY: ExecutiveSummaryReportGenerator(self.ctx)
+            ReportType.EXECUTIVE_SUMMARY: ExecutiveSummaryReportGenerator(self.ctx),
+            ReportType.GOAL_MISTAKE_DOSSIER: GoalMistakeReportGenerator(self.ctx)
         }
 
     def generate_report(self, request: ReportGenerationRequest) -> ReportGenerationResponse:
@@ -115,6 +117,13 @@ class TacticalReportingEngine:
                 match_id=request.match_id or "metrica_game_1",
                 team=request.team or "Home",
                 opponent_team=request.opponent_team or "Away",
+                custom_title=request.custom_title
+            )
+        elif rtype == ReportType.GOAL_MISTAKE_DOSSIER:
+            report = generator.generate(
+                sequence_id=request.sequence_id or "seq_g2_goal_away",
+                defending_team=request.defending_team or request.team,
+                match_id=request.match_id,
                 custom_title=request.custom_title
             )
 

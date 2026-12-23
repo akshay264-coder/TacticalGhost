@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { GoalMistakeAnalysis, GoalMistakeItem } from '../../types/tactical';
-import { AlertTriangle, ShieldAlert, Loader2, X, Ghost, Info, CheckCircle2, PlayCircle, Users, TrendingUp, Route, Sparkles, BarChart3 } from 'lucide-react';
+import { AlertTriangle, ShieldAlert, Loader2, X, Ghost, Info, CheckCircle2, PlayCircle, Users, TrendingUp, Route, Sparkles, BarChart3, FileDown } from 'lucide-react';
+import { generateTacticalReport, getReportPdfUrl } from '../../services/reportingApi';
 
 export function formatMatchTime(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || Number.isNaN(seconds)) {
@@ -19,6 +20,7 @@ interface GoalMistakesPanelProps {
   loading: boolean;
   error: string | null;
   defendingTeam: 'Home' | 'Away';
+  sequenceId?: string;
   sequenceDefendingTeam?: 'Home' | 'Away';
   onChangeDefendingTeam: (team: 'Home' | 'Away') => void;
   activeMistake: GoalMistakeItem | null;
@@ -54,6 +56,7 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
   loading,
   error,
   defendingTeam,
+  sequenceId,
   sequenceDefendingTeam,
   onChangeDefendingTeam,
   activeMistake,
@@ -65,6 +68,35 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
     sequenceDefendingTeam !== undefined && defendingTeam !== sequenceDefendingTeam;
 
   const [viewMode, setViewMode] = useState<'simple' | 'pro'>('simple');
+  const [exportingPdf, setExportingPdf] = useState<boolean>(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  const handleExportPdf = async () => {
+    if (!sequenceId || exportingPdf) return;
+    setExportError(null);
+    setExportingPdf(true);
+    try {
+      const res = await generateTacticalReport({
+        report_type: 'goal_mistake_dossier',
+        sequence_id: sequenceId,
+        defending_team: defendingTeam,
+        export_formats: ['pdf', 'html'],
+      });
+      const pdfUrl = res.export_links?.pdf || getReportPdfUrl(res.report_id);
+      const link = document.createElement('a');
+      link.href = pdfUrl;
+      link.download = `${res.report_id}.pdf`;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'PDF export failed.');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
   const ss = analysis?.simple_summary ?? null;
   const eb = analysis?.escape_breakdown ?? null;
   const ct = analysis?.chance_timeline ?? [];
@@ -123,31 +155,66 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
           </button>
         </div>
 
-        <div className="inline-flex items-center space-x-1.5 bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#525252] px-1.5">
-            Defending
-          </span>
-          <div className="inline-flex rounded-lg bg-white border border-[#E5E0D8] p-0.5">
-            {(['Home', 'Away'] as const).map((team) => {
-              const isActive = defendingTeam === team;
-              return (
-                <button
-                  key={team}
-                  type="button"
-                  onClick={() => onChangeDefendingTeam(team)}
-                  className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold transition ${
-                    isActive
-                      ? 'bg-[#F28C28] text-white shadow-sm'
-                      : 'text-[#525252] hover:text-[#171717]'
-                  }`}
-                >
-                  {team}
-                </button>
-              );
-            })}
+        <div className="flex items-center gap-2 flex-wrap">
+          {sequenceId && (
+            <button
+              type="button"
+              disabled={exportingPdf || loading || !analysis}
+              onClick={handleExportPdf}
+              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-[#171717] hover:bg-[#2a2a2a] disabled:opacity-50 text-[#F5F0E6] text-[11px] font-bold transition shadow-sm"
+              title="Generate and download Goal Mistake PDF dossier"
+            >
+              {exportingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 text-[#F28C28] animate-spin" />
+              ) : (
+                <FileDown className="w-3.5 h-3.5 text-[#F28C28]" />
+              )}
+              <span>{exportingPdf ? 'Generating...' : 'Export PDF Report'}</span>
+            </button>
+          )}
+          <div className="inline-flex items-center space-x-1.5 bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-1">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#525252] px-1.5">
+              Defending
+            </span>
+            <div className="inline-flex rounded-lg bg-white border border-[#E5E0D8] p-0.5">
+              {(['Home', 'Away'] as const).map((team) => {
+                const isActive = defendingTeam === team;
+                return (
+                  <button
+                    key={team}
+                    type="button"
+                    onClick={() => onChangeDefendingTeam(team)}
+                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold transition ${
+                      isActive
+                        ? 'bg-[#F28C28] text-white shadow-sm'
+                        : 'text-[#525252] hover:text-[#171717]'
+                    }`}
+                  >
+                    {team}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
+
+      {/* PDF Export Error */}
+      {exportError && (
+        <div className="p-2.5 bg-red-50 border border-red-200 rounded-xl text-[11px] text-red-700 flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-2">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-red-600" />
+            <span>{exportError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExportError(null)}
+            className="text-red-700 font-bold hover:underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Attacking-team context note */}
       {isAnalyzingAttackingTeam && (

@@ -17,6 +17,7 @@ class ReportType(str, Enum):
     PLAYER_SCOUTING = "PLAYER_SCOUTING"
     MULTI_MATCH_COMPARISON = "MULTI_MATCH_COMPARISON"
     EXECUTIVE_SUMMARY = "EXECUTIVE_SUMMARY"
+    GOAL_MISTAKE_DOSSIER = "goal_mistake_dossier"
 
 
 class EvidenceCategory(str, Enum):
@@ -141,6 +142,8 @@ class ReportGenerationRequest(BaseModel):
     player_id: Optional[str] = None
     preferred_formation: Optional[str] = "4-3-3"
     tactical_philosophy: Optional[str] = "POSSESSION_BUILDUP"
+    sequence_id: Optional[str] = None
+    defending_team: Optional[str] = None
     export_formats: List[ExportFormat] = Field(
         default_factory=lambda: [ExportFormat.HTML, ExportFormat.JSON, ExportFormat.PDF]
     )

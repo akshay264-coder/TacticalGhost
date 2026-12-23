@@ -889,6 +889,7 @@ export default function App() {
                     loading={goalMistakeLoading}
                     error={goalMistakeError}
                     defendingTeam={layersConfig.defendingTeam}
+                    sequenceId={currentSequence?.sequence_id}
                     sequenceDefendingTeam={currentSequence?.defending_team}
                     onChangeDefendingTeam={(team) =>
                       setLayersConfig((prev) => ({ ...prev, defendingTeam: team }))

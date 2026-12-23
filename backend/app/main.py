@@ -14,6 +14,8 @@ from app.api.routes_scouting import router as scouting_router
 from app.api.routes_coach import router as coach_router
 from app.api.routes_reporting import router as reporting_router
 from app.api.routes_video import router as video_router
+from app.api.routes_video_ingestion import router as video_ingestion_router
+from app.api.routes_cross_goal import router as cross_goal_router
 
 app = FastAPI(
     title="TacticalGhost API",
@@ -43,6 +45,8 @@ app.include_router(scouting_router, prefix="/api")
 app.include_router(coach_router, prefix="/api")
 app.include_router(reporting_router, prefix="/api")
 app.include_router(video_router, prefix="/api")
+app.include_router(video_ingestion_router, prefix="/api")
+app.include_router(cross_goal_router, prefix="/api")
 
 
 @app.get("/api/health")

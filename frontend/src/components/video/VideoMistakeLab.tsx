@@ -12,6 +12,7 @@ import {
   Flag,
   Play,
   SlidersHorizontal,
+  FileDown,
 } from 'lucide-react';
 import {
   GoalMistakeAnalysis,
@@ -31,6 +32,7 @@ import {
   uploadVideoClip,
 } from '../../services/videoUploadsApi';
 import { fetchGoalMistakes, fetchSequenceTracking } from '../../services/api';
+import { generateTacticalReport, getReportPdfUrl } from '../../services/reportingApi';
 import { TacticalPitch } from '../pitch/TacticalPitch';
 import { GoalMistakesPanel, formatMatchTime } from '../modules/GoalMistakesPanel';
 
@@ -189,6 +191,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
   const [showPitchGuides, setShowPitchGuides] = useState<boolean>(false);
   const [activeMistake, setActiveMistake] = useState<GoalMistakeItem | null>(null);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
+  const [exportingPdf, setExportingPdf] = useState<boolean>(false);
   const mainVideoRef = useRef<HTMLVideoElement | null>(null);
 
   // Load saved jobs
@@ -492,6 +495,33 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     }
   };
 
+  const handleExportPdfDossier = async () => {
+    if (!activeJob || exportingPdf) return;
+    setGlobalError(null);
+    setExportingPdf(true);
+    try {
+      const res = await generateTacticalReport({
+        report_type: 'goal_mistake_dossier',
+        sequence_id: `vid_${activeJob.job_id}`,
+        defending_team: defendingTeam,
+        export_formats: ['pdf', 'html'],
+      });
+      const pdfUrl = res.export_links?.pdf || getReportPdfUrl(res.report_id);
+      const link = document.createElement('a');
+      link.href = pdfUrl;
+      link.download = `${res.report_id}.pdf`;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Failed to export PDF dossier.');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   const currentFrame = trackingFrames[currentFrameIndex] || null;
 
   const historyFrames = useMemo(() => {
@@ -563,6 +593,19 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
         </div>
         {showSplitView && activeJob && (
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={exportingPdf || analysisLoading || !mistakesAnalysis}
+              onClick={handleExportPdfDossier}
+              className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-[#171717] hover:bg-[#2a2a2a] disabled:opacity-50 text-[#F5F0E6] text-xs font-bold shadow-sm transition"
+            >
+              {exportingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 text-[#F28C28] animate-spin" />
+              ) : (
+                <FileDown className="w-3.5 h-3.5 text-[#F28C28]" />
+              )}
+              <span>{exportingPdf ? 'Generating PDF...' : 'Export PDF Report'}</span>
+            </button>
             <button
               type="button"
               onClick={() => setForceConfigView(true)}
@@ -1369,6 +1412,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                   loading={analysisLoading}
                   error={analysisError}
                   defendingTeam={defendingTeam}
+                  sequenceId={`vid_${activeJob.job_id}`}
                   sequenceDefendingTeam={activeJob.defending_team}
                   onChangeDefendingTeam={(team) => {
                     if (team === defendingTeam) return;

@@ -1,0 +1,257 @@
+"""
+Jersey Colour Clustering & Team Assignment (Phase 2A).
+
+Extracts upper-torso colour features with HSV green-grass masking and clusters
+detected players into 2 teams using K-Means in CIE Lab colour space.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+import cv2
+import numpy as np
+from sklearn.cluster import KMeans
+
+
+def _bgr_to_lab_vec(bgr: np.ndarray) -> np.ndarray:
+    """Converts a 3-element BGR vector (0..255) into OpenCV CIE Lab float32."""
+    pixel = np.clip(bgr, 0, 255).astype(np.uint8).reshape(1, 1, 3)
+    lab = cv2.cvtColor(pixel, cv2.COLOR_BGR2LAB).reshape(3).astype(np.float32)
+    return lab
+
+
+def _lab_to_rgb_and_hex(lab: Sequence[float]) -> Tuple[List[int], str]:
+    """Converts an OpenCV CIE Lab vector [0..255] back to RGB [0..255] and #rrggbb."""
+    pixel = np.clip(np.array(lab, dtype=np.float32), 0, 255).astype(np.uint8).reshape(1, 1, 3)
+    bgr = cv2.cvtColor(pixel, cv2.COLOR_LAB2BGR).reshape(3)
+    r, g, b = int(bgr[2]), int(bgr[1]), int(bgr[0])
+    return [r, g, b], f"#{r:02x}{g:02x}{b:02x}"
+
+
+def extract_torso_lab_color(
+    frame_bgr: np.ndarray,
+    box_xyxy: Sequence[float],
+) -> Optional[np.ndarray]:
+    """
+    Crops the upper-torso ROI (middle 40% width, top 15%-50% height), masks out
+    green pitch pixels in HSV space, and returns the median colour in CIE Lab space.
+    """
+    if frame_bgr is None or frame_bgr.size == 0:
+        return None
+    h_img, w_img = frame_bgr.shape[:2]
+    x1, y1, x2, y2 = [float(v) for v in box_xyxy]
+
+    bw = x2 - x1
+    bh = y2 - y1
+    if bw < 4 or bh < 6:
+        return None
+
+    rx1 = max(0, min(w_img - 1, int(round(x1 + 0.30 * bw))))
+    rx2 = max(rx1 + 1, min(w_img, int(round(x1 + 0.70 * bw))))
+    ry1 = max(0, min(h_img - 1, int(round(y1 + 0.15 * bh))))
+    ry2 = max(ry1 + 1, min(h_img, int(round(y1 + 0.50 * bh))))
+
+    roi = frame_bgr[ry1:ry2, rx1:rx2]
+    if roi.size == 0:
+        return None
+
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    # Mask out standard green turf hue/saturation range
+    green_mask = cv2.inRange(
+        hsv,
+        np.array([32, 45, 35], dtype=np.uint8),
+        np.array([86, 255, 255], dtype=np.uint8),
+    )
+    non_green = roi[green_mask == 0]
+
+    # If nearly all pixels were masked (e.g. bright green goalkeeper/outfield kit), fall back gracefully
+    if non_green.shape[0] >= 10:
+        pixels_bgr = non_green
+    else:
+        pixels_bgr = roi.reshape(-1, 3)
+
+    median_bgr = np.median(pixels_bgr, axis=0)
+    return _bgr_to_lab_vec(median_bgr)
+
+
+def cluster_jersey_colors(
+    frame_bgr: np.ndarray,
+    boxes_xyxy: Sequence[Sequence[float]],
+    n_clusters: int = 2,
+    max_sample_boxes: int = 12,
+) -> List[Dict[str, Any]]:
+    """
+    Runs K-Means (n_clusters=2, n_init=10, random_state=42) in Lab space on the
+    upper-torso colours of detected players in `frame_bgr`.
+
+    Returns cluster dicts containing `cluster_id`, `hex_color`, `rgb`, `lab_center`,
+    `sample_count`, and `sample_boxes` (`box_px` and normalized `box_norm`).
+    """
+    if frame_bgr is None or frame_bgr.size == 0:
+        return []
+    h_img, w_img = frame_bgr.shape[:2]
+
+    valid_features: List[np.ndarray] = []
+    valid_boxes: List[List[float]] = []
+
+    for box in boxes_xyxy:
+        feat = extract_torso_lab_color(frame_bgr, box)
+        if feat is not None:
+            valid_features.append(feat)
+            valid_boxes.append([float(v) for v in box])
+
+    if not valid_features:
+        return []
+
+    X = np.vstack(valid_features).astype(np.float32)
+
+    if len(valid_features) < n_clusters:
+        # Insufficient detections to split into 2 distinct clusters; return honest single cluster
+        center = X.mean(axis=0)
+        rgb, hex_c = _lab_to_rgb_and_hex(center)
+        samples = [
+            {
+                "box_px": [round(v, 1) for v in b],
+                "box_norm": [
+                    round(b[0] / w_img, 4),
+                    round(b[1] / h_img, 4),
+                    round(b[2] / w_img, 4),
+                    round(b[3] / h_img, 4),
+                ],
+            }
+            for b in valid_boxes[:max_sample_boxes]
+        ]
+        return [
+            {
+                "cluster_id": 0,
+                "hex_color": hex_c,
+                "rgb": rgb,
+                "lab_center": [round(float(c), 2) for c in center],
+                "sample_count": len(valid_boxes),
+                "sample_boxes": samples,
+            }
+        ]
+
+    km_init = KMeans(n_clusters=n_clusters, n_init=10, random_state=42)
+    init_labels = km_init.fit_predict(X)
+
+    # Filter extreme colour outliers (referees / isolated goalkeepers far from both centroids)
+    inlier_indices = list(range(len(valid_features)))
+    if len(valid_features) >= 5 and n_clusters == 2:
+        centers_init = km_init.cluster_centers_
+        d_nearest = np.array([
+            float(np.linalg.norm(X[i] - centers_init[int(init_labels[i])]))
+            for i in range(len(X))
+        ], dtype=np.float32)
+        med = float(np.median(d_nearest))
+        mad = float(np.median(np.abs(d_nearest - med)))
+        cutoff = max(28.0, med + 2.5 * max(mad, 4.0))
+        kept = [i for i in range(len(X)) if d_nearest[i] <= cutoff]
+        if len(kept) >= 4:
+            inlier_indices = kept
+
+    if len(inlier_indices) < len(valid_features):
+        X_fit = X[inlier_indices]
+        fit_boxes = [valid_boxes[i] for i in inlier_indices]
+        km = KMeans(n_clusters=n_clusters, n_init=10, random_state=42)
+        labels = km.fit_predict(X_fit)
+    else:
+        fit_boxes = valid_boxes
+        km = km_init
+        labels = init_labels
+
+    # Order clusters deterministically by cluster size desc, then L* brightness
+    raw_order = sorted(
+        range(n_clusters),
+        key=lambda cid: (-int(np.sum(labels == cid)), float(km.cluster_centers_[cid][0])),
+    )
+
+    clusters: List[Dict[str, Any]] = []
+    for new_cid, orig_cid in enumerate(raw_order):
+        idxs = [i for i, lbl in enumerate(labels) if int(lbl) == orig_cid]
+        center = km.cluster_centers_[orig_cid]
+        rgb, hex_c = _lab_to_rgb_and_hex(center)
+
+        # Sort sample boxes by area desc so best visual examples appear first
+        c_boxes = sorted(
+            [fit_boxes[i] for i in idxs],
+            key=lambda b: (b[2] - b[0]) * (b[3] - b[1]),
+            reverse=True,
+        )[:max_sample_boxes]
+
+        sample_boxes = [
+            {
+                "box_px": [round(v, 1) for v in b],
+                "box_norm": [
+                    round(max(0.0, min(1.0, b[0] / w_img)), 4),
+                    round(max(0.0, min(1.0, b[1] / h_img)), 4),
+                    round(max(0.0, min(1.0, b[2] / w_img)), 4),
+                    round(max(0.0, min(1.0, b[3] / h_img)), 4),
+                ],
+            }
+            for b in c_boxes
+        ]
+
+        clusters.append(
+            {
+                "cluster_id": new_cid,
+                "hex_color": hex_c,
+                "rgb": rgb,
+                "lab_center": [round(float(c), 2) for c in center],
+                "sample_count": len(idxs),
+                "sample_boxes": sample_boxes,
+            }
+        )
+
+    return clusters
+
+
+def assign_track_teams(
+    track_torso_features: Dict[int, Union[np.ndarray, Sequence[np.ndarray], Sequence[float]]],
+    clusters: Sequence[Dict[str, Any]],
+    home_cluster_id: int = 0,
+) -> Dict[int, Dict[str, Any]]:
+    """
+    Assigns each `track_id` to cluster 0 or 1 (and maps to 'Home'/'Away' using
+    `home_cluster_id`) based on nearest Lab centroid distance.
+
+    Accepts either a single Lab 3-vector per track or a sequence of per-frame Lab
+    vectors per track (reduced via median for temporal robustness).
+    """
+    if not clusters or not track_torso_features:
+        return {}
+
+    centers = [
+        (int(c["cluster_id"]), np.asarray(c["lab_center"], dtype=np.float32))
+        for c in clusters
+    ]
+
+    assignments: Dict[int, Dict[str, Any]] = {}
+    for track_id, raw_feat in track_torso_features.items():
+        arr = np.asarray(raw_feat, dtype=np.float32)
+        if arr.size == 0:
+            continue
+        if arr.ndim == 2:
+            vec = np.median(arr, axis=0)
+        else:
+            vec = arr.reshape(3)
+
+        dists = [(cid, float(np.linalg.norm(vec - center))) for cid, center in centers]
+        dists.sort(key=lambda item: item[1])
+        best_cid, d_best = dists[0]
+
+        if len(dists) >= 2:
+            d_second = dists[1][1]
+            margin = (d_second - d_best) / (d_second + d_best + 1e-6)
+            confidence = float(np.clip(0.5 + 0.5 * margin, 0.5, 1.0))
+        else:
+            confidence = 0.5
+
+        team_label = "Home" if best_cid == int(home_cluster_id) else "Away"
+        assignments[int(track_id)] = {
+            "cluster_id": best_cid,
+            "team": team_label,
+            "confidence": round(confidence, 3),
+        }
+
+    return assignments

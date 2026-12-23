@@ -9,7 +9,8 @@ export type ReportType =
   | 'COACH_STRATEGY'
   | 'PLAYER_SCOUTING'
   | 'MULTI_MATCH_COMPARISON'
-  | 'EXECUTIVE_SUMMARY';
+  | 'EXECUTIVE_SUMMARY'
+  | 'goal_mistake_dossier';
 
 export type EvidenceCategory =
   | 'OBSERVED_TRACKING_TELEMETRY'
@@ -107,6 +108,8 @@ export interface ReportGenerationRequest {
   player_id?: string;
   preferred_formation?: string;
   tactical_philosophy?: string;
+  sequence_id?: string;
+  defending_team?: string;
   export_formats?: ExportFormat[];
   custom_title?: string;
 }

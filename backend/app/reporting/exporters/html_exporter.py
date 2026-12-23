@@ -6,7 +6,8 @@ Includes responsive layout, embedded vector SVGs, and print-friendly A4 styling.
 """
 
 import html
-from typing import Dict, Any
+import re
+from typing import Dict, Any, List
 from app.reporting.report_schema import StandardTacticalReport
 
 
@@ -44,46 +45,66 @@ class HtmlReportExporter:
                 </div>
                 """)
 
-            # Basic markdown-to-HTML conversion for bold, headers, and bullet lists
+            # Markdown-to-HTML conversion supporting headers, lists, bold, and pipe tables
+            def _fmt_inline(raw: str) -> str:
+                escaped = html.escape(raw)
+                return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped)
+
             content_html = sec.content_markdown
             lines = content_html.split("\n")
-            formatted_lines = []
+            formatted_lines: List[str] = []
             in_list = False
-            for line in lines:
-                l_str = line.strip()
+            i = 0
+            while i < len(lines):
+                l_str = lines[i].strip()
+                # Detect markdown pipe table
+                if l_str.startswith("|") and l_str.endswith("|") and i + 1 < len(lines) and re.match(r"^\|[\s:\-|]+\|$", lines[i + 1].strip()):
+                    if in_list:
+                        formatted_lines.append("</ul>")
+                        in_list = False
+                    headers = [c.strip() for c in l_str.strip("|").split("|")]
+                    formatted_lines.append('<table class="report-table"><thead><tr>')
+                    for h_cell in headers:
+                        formatted_lines.append(f"<th>{_fmt_inline(h_cell)}</th>")
+                    formatted_lines.append("</tr></thead><tbody>")
+                    i += 2  # skip separator row
+                    while i < len(lines) and lines[i].strip().startswith("|") and lines[i].strip().endswith("|"):
+                        row_cells = [c.strip() for c in lines[i].strip().strip("|").split("|")]
+                        formatted_lines.append("<tr>")
+                        for r_cell in row_cells:
+                            formatted_lines.append(f"<td>{_fmt_inline(r_cell)}</td>")
+                        formatted_lines.append("</tr>")
+                        i += 1
+                    formatted_lines.append("</tbody></table>")
+                    continue
+
                 if l_str.startswith("### "):
                     if in_list:
                         formatted_lines.append("</ul>")
                         in_list = False
-                    formatted_lines.append(f"<h3>{html.escape(l_str[4:])}</h3>")
+                    formatted_lines.append(f"<h3>{_fmt_inline(l_str[4:])}</h3>")
                 elif l_str.startswith("## "):
                     if in_list:
                         formatted_lines.append("</ul>")
                         in_list = False
-                    formatted_lines.append(f"<h2>{html.escape(l_str[3:])}</h2>")
+                    formatted_lines.append(f"<h2>{_fmt_inline(l_str[3:])}</h2>")
                 elif l_str.startswith("# "):
                     if in_list:
                         formatted_lines.append("</ul>")
                         in_list = False
-                    formatted_lines.append(f"<h1>{html.escape(l_str[2:])}</h1>")
+                    formatted_lines.append(f"<h1>{_fmt_inline(l_str[2:])}</h1>")
                 elif l_str.startswith("- ") or l_str.startswith("* "):
                     if not in_list:
                         formatted_lines.append("<ul>")
                         in_list = True
-                    # Inline bold parsing
-                    item_text = html.escape(l_str[2:])
-                    # Simple bold replacement
-                    item_text = item_text.replace("**", "<strong>", 1)
-                    item_text = item_text.replace("**", "</strong>", 1)
-                    formatted_lines.append(f"<li>{item_text}</li>")
-                elif l_str.startswith("1. ") or l_str.startswith("2. ") or l_str.startswith("3. ") or l_str.startswith("4. "):
+                    formatted_lines.append(f"<li>{_fmt_inline(l_str[2:])}</li>")
+                elif re.match(r"^\d+\.\s+", l_str):
                     if in_list:
                         formatted_lines.append("</ul>")
                         in_list = False
-                    item_text = html.escape(l_str[3:])
-                    item_text = item_text.replace("**", "<strong>", 1)
-                    item_text = item_text.replace("**", "</strong>", 1)
-                    formatted_lines.append(f"<p class='num-item'><strong>{l_str[:3]}</strong> {item_text}</p>")
+                    m_num = re.match(r"^(\d+\.\s+)(.*)$", l_str)
+                    assert m_num is not None
+                    formatted_lines.append(f"<p class='num-item'><strong>{html.escape(m_num.group(1))}</strong>{_fmt_inline(m_num.group(2))}</p>")
                 elif not l_str:
                     if in_list:
                         formatted_lines.append("</ul>")
@@ -93,10 +114,8 @@ class HtmlReportExporter:
                     if in_list:
                         formatted_lines.append("</ul>")
                         in_list = False
-                    p_text = html.escape(l_str)
-                    p_text = p_text.replace("**", "<strong>", 1)
-                    p_text = p_text.replace("**", "</strong>", 1)
-                    formatted_lines.append(f"<p>{p_text}</p>")
+                    formatted_lines.append(f"<p>{_fmt_inline(l_str)}</p>")
+                i += 1
             if in_list:
                 formatted_lines.append("</ul>")
 
@@ -369,6 +388,34 @@ class HtmlReportExporter:
 
         .section-body .num-item {{
             margin-bottom: 6px;
+        }}
+
+        .report-table {{
+            width: 100%;
+            border-collapse: collapse;
+            margin: 12px 0 18px 0;
+            font-size: 11.5px;
+            line-height: 1.45;
+        }}
+
+        .report-table th {{
+            background: #171717;
+            color: #f5f0e6;
+            font-weight: 700;
+            text-align: left;
+            padding: 8px 10px;
+            border: 1px solid #171717;
+        }}
+
+        .report-table td {{
+            padding: 7px 10px;
+            border: 1px solid #e2e8f0;
+            vertical-align: top;
+            color: #1e293b;
+        }}
+
+        .report-table tbody tr:nth-child(even) {{
+            background: #faf7f2;
         }}
 
         /* Visualization Cards */

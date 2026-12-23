@@ -4,6 +4,7 @@ Provides endpoints for report configuration, synchronous generation,
 preview, history, and downloads in HTML, PDF, and JSON formats.
 """
 
+import os
 from typing import Dict, List, Optional, Any
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
@@ -43,7 +44,7 @@ def get_reporting_status() -> Dict[str, Any]:
 @router.get("/types")
 def get_report_types() -> List[Dict[str, Any]]:
     """
-    Lists the 7 supported professional tactical report types with requirements.
+    Lists the 8 supported professional tactical report types with requirements.
     """
     return [
         {
@@ -94,6 +95,13 @@ def get_report_types() -> List[Dict[str, Any]]:
             "description": "High-level decision brief for sporting directors and senior technical leadership focusing on top findings and decisive actions.",
             "required_parameters": ["match_id"],
             "optional_parameters": ["team", "opponent_team"]
+        },
+        {
+            "type": ReportType.GOAL_MISTAKE_DOSSIER.value,
+            "title": "Goal Mistake Dossier",
+            "description": "One-click conceded-goal dossier featuring Match-of-the-Day summary, 4-chapter MM:SS timeline, counterfactual Ghost Fixes, scorer approach geometry, and cross-goal context.",
+            "required_parameters": ["sequence_id"],
+            "optional_parameters": ["defending_team", "match_id"]
         }
     ]
 

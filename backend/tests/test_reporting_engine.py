@@ -28,8 +28,8 @@ def reporting_engine():
 
 
 def test_reporting_status_and_types(reporting_engine):
-    """Verifies that all 7 report types are officially registered and supported."""
-    assert len(reporting_engine.generators) == 7
+    """Verifies that all 8 report types are officially registered and supported."""
+    assert len(reporting_engine.generators) == 8
     for rt in ReportType:
         assert rt in reporting_engine.generators
 
@@ -238,3 +238,29 @@ def test_report_registry_sanitization(tmp_path):
     sanitized = reg._sanitize_id("../../etc/passwd")
     assert "/" not in sanitized
     assert ".." not in sanitized
+
+
+def test_goal_mistake_dossier_report_structure(reporting_engine):
+    """
+    Verifies Goal Mistake Dossier generation on seq_g2_goal_away preserves
+    epistemic honesty, 5 structured sections, and valid pitch SVG.
+    """
+    req = ReportGenerationRequest(
+        report_type=ReportType.GOAL_MISTAKE_DOSSIER,
+        sequence_id="seq_g2_goal_away",
+        defending_team="Home",
+        export_formats=[ExportFormat.HTML, ExportFormat.PDF, ExportFormat.JSON],
+    )
+    res = reporting_engine.generate_report(req)
+    try:
+        assert res.status == "COMPLETED"
+        rep = res.report_data
+        assert rep is not None
+        assert rep.metadata.report_type == ReportType.GOAL_MISTAKE_DOSSIER
+        assert [s.section_number for s in rep.sections] == [1, 2, 3, 4, 5]
+        assert any("NOT a calibrated historical Expected Goals" in lim for lim in rep.limitations)
+        assert "0v0" not in rep.sections[1].content_markdown
+        assert len(rep.visualizations) == 1
+        assert "<svg" in rep.visualizations[0].svg_content
+    finally:
+        reporting_engine.registry.delete_report(res.report_id)

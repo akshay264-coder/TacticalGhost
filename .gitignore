@@ -233,6 +233,13 @@ backend/data/videos/*
 !backend/data/videos/.gitkeep
 backend/data/video_jobs/*
 !backend/data/video_jobs/.gitkeep
+backend/data/video_uploads/
+backend/data/*.db
 
 
 
+
+*.pt
+backend/data/reports/*.pdf
+backend/data/reports/*.html
+backend/data/reports/*.json
