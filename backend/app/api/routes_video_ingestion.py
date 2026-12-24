@@ -59,6 +59,7 @@ class AnalyzeVideoRequest(BaseModel):
     start_time_s: Optional[float] = Field(None, ge=0.0)
     end_time_s: Optional[float] = Field(None, gt=0.0)
     calibration_points: Optional[CalibrationPointsPayload] = None
+    clear_manual_calibration: bool = False
     sample_fps: float = Field(10.0, gt=0.5, le=60.0)
     use_yolo: bool = True
     yolo_model: str = "yolov8n.pt"
@@ -223,7 +224,7 @@ def scan_video_defending_moments(job_id: str, req: ScanMomentsRequest):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    moments = scan_team_defending_moments(
+    moments, scan_meta = scan_team_defending_moments(
         source_path=str(source_path),
         home_lab_center=home_lab,
         away_lab_center=away_lab,
@@ -232,6 +233,7 @@ def scan_video_defending_moments(job_id: str, req: ScanMomentsRequest):
         max_moments=6,
         use_yolo=req.use_yolo,
         yolo_model=safe_yolo_model,
+        return_meta=True,
     )
     return {
         "job_id": job_id,
@@ -239,6 +241,7 @@ def scan_video_defending_moments(job_id: str, req: ScanMomentsRequest):
         "home_lab_center": home_lab,
         "away_lab_center": away_lab,
         "moments": moments,
+        "replay_filter_fallback": bool(scan_meta.get("replay_filter_fallback", False)),
     }
 
 
@@ -277,6 +280,14 @@ def analyze_video_upload_job(
     default_video_store.clear_analysis_artifacts(job_id)
     evict_sequence_cache(f"vid_{job_id}")
 
+    # Phase 12: Persist manual 4-point homography corners across reconfigure unless explicitly cleared
+    if req.clear_manual_calibration:
+        cal_dict = None
+    elif req.calibration_points is not None:
+        cal_dict = req.calibration_points.model_dump()
+    else:
+        cal_dict = status.get("manual_corners") or None
+
     updates: Dict[str, Any] = {
         "status": "queued",
         "progress_pct": 0.0,
@@ -290,12 +301,12 @@ def analyze_video_upload_job(
         "goal_timestamp_s": req.goal_timestamp_s,
         "yolo_model": safe_yolo_model,
         "clip_window": {"start_time_s": win_start, "end_time_s": win_end},
+        "manual_corners": cal_dict,
     }
     if req.title:
         updates["title"] = req.title
     updated = default_video_store.update_status(job_id, **updates)
 
-    cal_dict = req.calibration_points.model_dump() if req.calibration_points else None
     background_tasks.add_task(
         pipeline.run_job,
         job_id=job_id,

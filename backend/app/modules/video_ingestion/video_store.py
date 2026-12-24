@@ -211,6 +211,7 @@ class VideoUploadStore:
             "analysis_run_id": None,
             "defending_team": "Home",
             "calibration": None,
+            "manual_corners": None,
             "detector_backend": None,
             "created_at": now,
             "updated_at": now,

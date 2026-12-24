@@ -40,6 +40,155 @@ DEFAULT_LONG_CLIP_WINDOW_S = 25.0
 MAX_SPRINT_MPS = 9.8
 MIN_TRACK_DURATION_S = 0.5
 SCENE_CUT_CORREL_THRESHOLD = 0.65
+REPLAY_MAX_BBOX_HEIGHT_RATIO = 0.28
+
+
+def stitch_fragmented_tracks(
+    frames_out: List[Dict[str, Any]],
+    max_gap_frames: int = 15,
+    max_dist_m: float = 2.5,
+) -> Tuple[List[Dict[str, Any]], int]:
+    """
+    Phase 12: Deterministic short-gap ID stitching within each continuous `shot_id`.
+
+    Merges strictly non-overlapping same-team ('Home' or 'Away', never 'Official')
+    track fragments separated by `1 <= gap <= max_gap_frames` whose projected pitch
+    positions (using velocity-extrapolated last position clamped to pitch bounds)
+    are within `< max_dist_m`. Handles chained merges (A -> B -> C) cleanly.
+
+    Returns (updated_frames_out, tracks_stitched_count).
+    """
+    if not frames_out:
+        return frames_out, 0
+
+    ordered = sorted(frames_out, key=lambda f: int(f["frame"]))
+    # Group frame observations by shot_id -> player_id
+    by_shot: Dict[int, Dict[str, Dict[str, Any]]] = {}
+    for f in ordered:
+        sid = int(f.get("shot_id", 0))
+        fnum = int(f["frame"])
+        ts = float(f.get("time_s", 0.0))
+        shot_map = by_shot.setdefault(sid, {})
+        for team_key, team_name in (("home_players", "Home"), ("away_players", "Away")):
+            for p in f.get(team_key, []):
+                pid = str(p.get("player_id", ""))
+                if not pid or pid.startswith("Official") or str(p.get("team", team_name)) == "Official":
+                    continue
+                px, py = float(p["x"]), float(p["y"])
+                vx, vy = float(p.get("vx", 0.0) or 0.0), float(p.get("vy", 0.0) or 0.0)
+                rec = shot_map.get(pid)
+                if rec is None:
+                    shot_map[pid] = {
+                        "player_id": pid,
+                        "team": team_name,
+                        "jersey_number": str(p.get("jersey_number", pid.split("_")[-1])),
+                        "first_frame": fnum,
+                        "last_frame": fnum,
+                        "first_time_s": ts,
+                        "last_time_s": ts,
+                        "first_xy": (px, py),
+                        "last_xy": (px, py),
+                        "last_vxy": (vx, vy),
+                    }
+                else:
+                    if fnum < rec["first_frame"]:
+                        rec["first_frame"] = fnum
+                        rec["first_time_s"] = ts
+                        rec["first_xy"] = (px, py)
+                    if fnum > rec["last_frame"]:
+                        rec["last_frame"] = fnum
+                        rec["last_time_s"] = ts
+                        rec["last_xy"] = (px, py)
+                        rec["last_vxy"] = (vx, vy)
+
+    # Compute greedy closest valid merge pairs per shot_id
+    remap_by_shot: Dict[int, Dict[str, str]] = {}
+    meta_by_shot: Dict[int, Dict[str, Dict[str, str]]] = {}
+    total_merged = 0
+
+    for sid, shot_map in by_shot.items():
+        if len(shot_map) < 2:
+            continue
+        meta_by_shot[sid] = {
+            pid: {"team": r["team"], "jersey_number": r["jersey_number"]}
+            for pid, r in shot_map.items()
+        }
+        candidates: List[Tuple[float, int, str, str]] = []
+        pids = sorted(shot_map.keys())
+        for i, old_id in enumerate(pids):
+            old_r = shot_map[old_id]
+            for j, new_id in enumerate(pids):
+                if i == j:
+                    continue
+                new_r = shot_map[new_id]
+                if old_r["team"] != new_r["team"]:
+                    continue
+                gap = new_r["first_frame"] - old_r["last_frame"]
+                if gap < 1 or gap > int(max_gap_frames):
+                    continue
+                dt = max(0.0, new_r["first_time_s"] - old_r["last_time_s"])
+                # Compare raw last->first distance and velocity-extrapolated distance (pick closer, both clamped)
+                raw_dist = float(np.hypot(new_r["first_xy"][0] - old_r["last_xy"][0], new_r["first_xy"][1] - old_r["last_xy"][1]))
+                ext_x = float(np.clip(old_r["last_xy"][0] + old_r["last_vxy"][0] * dt, 0.0, PITCH_DIMS.length))
+                ext_y = float(np.clip(old_r["last_xy"][1] + old_r["last_vxy"][1] * dt, 0.0, PITCH_DIMS.width))
+                ext_dist = float(np.hypot(new_r["first_xy"][0] - ext_x, new_r["first_xy"][1] - ext_y))
+                eff_dist = min(raw_dist, ext_dist)
+                if eff_dist < float(max_dist_m):
+                    candidates.append((eff_dist, gap, old_id, new_id))
+
+        candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+        has_successor = set()
+        has_predecessor = set()
+        direct_map: Dict[str, str] = {}
+
+        for _, _, old_id, new_id in candidates:
+            if old_id in has_successor or new_id in has_predecessor:
+                continue
+            direct_map[new_id] = old_id
+            has_successor.add(old_id)
+            has_predecessor.add(new_id)
+            total_merged += 1
+
+        if direct_map:
+            # Resolve chained merges (A -> B -> C => both B and C map to A)
+            resolved_map: Dict[str, str] = {}
+            for src_id in direct_map:
+                root = src_id
+                seen = {root}
+                while root in direct_map and direct_map[root] not in seen:
+                    root = direct_map[root]
+                    seen.add(root)
+                resolved_map[src_id] = root
+            remap_by_shot[sid] = resolved_map
+
+    if total_merged == 0:
+        return frames_out, 0
+
+    for f in ordered:
+        sid = int(f.get("shot_id", 0))
+        rmap = remap_by_shot.get(sid)
+        if not rmap:
+            continue
+        meta_map = meta_by_shot.get(sid, {})
+        for team_key in ("home_players", "away_players"):
+            for p in f.get(team_key, []):
+                old_pid = str(p.get("player_id", ""))
+                new_pid = rmap.get(old_pid)
+                if new_pid:
+                    p["player_id"] = new_pid
+                    if new_pid in meta_map:
+                        p["jersey_number"] = meta_map[new_pid]["jersey_number"]
+        for box_key in ("pixel_boxes", "pixel_boxes_norm"):
+            bdict = f.get(box_key)
+            if isinstance(bdict, dict):
+                updated_boxes: Dict[str, Any] = {}
+                for old_pid, box_val in bdict.items():
+                    mapped_pid = rmap.get(str(old_pid), str(old_pid))
+                    if mapped_pid not in updated_boxes:
+                        updated_boxes[mapped_pid] = box_val
+                f[box_key] = updated_boxes
+
+    return ordered, total_merged
 
 
 def compute_hsv_hist(frame_bgr: np.ndarray) -> np.ndarray:
@@ -691,14 +840,17 @@ def scan_team_defending_moments(
     use_yolo: bool = True,
     detector_fn: Optional[DetectorFn] = None,
     yolo_model: str = "yolov8n.pt",
-) -> List[Dict[str, Any]]:
+    return_meta: bool = False,
+) -> Any:
     """
     Scans a multi-minute clip at low fps (default 0.5 fps = every 2s), splits
-    continuous camera shots via HSV histogram correlation, and scores each
+    continuous camera shots via HSV histogram correlation, rejects close-up
+    slow-motion replays (`median_bbox_height_ratio > 0.28`), and scores each
     segment by how deeply the *selected Home Team* (locked via exact Lab centres)
     is pinned defending inside its own third.
 
     Returns up to `max_moments` ranked candidate conceded/defending moments.
+    When `return_meta=True`, returns `(moments, {"replay_filter_fallback": bool})`.
     """
     cap = cv2.VideoCapture(source_path)
     if not cap.isOpened():
@@ -719,6 +871,7 @@ def scan_team_defending_moments(
         if native_fps <= 0 or np.isnan(native_fps):
             native_fps = 25.0
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1280)
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 720)
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         step = max(1, int(round(native_fps / max(0.2, float(sample_fps)))))
 
@@ -744,10 +897,13 @@ def scan_team_defending_moments(
             )
             home_xs: List[float] = []
             away_xs: List[float] = []
+            bbox_h_ratios: List[float] = []
             if boxes:
                 feats: Dict[int, np.ndarray] = {}
                 box_map: Dict[int, List[float]] = {}
                 for bi, b in enumerate(boxes):
+                    bh = max(0.0, float(b[3]) - float(b[1]))
+                    bbox_h_ratios.append(bh / max(float(height), 1.0))
                     feat = extract_torso_lab_color(frame, b)
                     if feat is not None:
                         feats[bi] = feat
@@ -760,6 +916,8 @@ def scan_team_defending_moments(
                     away_lab_center=away_lab,
                 )
                 for bi, info in assigned.items():
+                    if info["team"] == "Official":
+                        continue
                     b = box_map[bi]
                     cx_norm = max(0.0, min(1.0, ((b[0] + b[2]) / 2.0) / max(float(width), 1.0)))
                     if info["team"] == "Home":
@@ -774,6 +932,7 @@ def scan_team_defending_moments(
                     "shot_id": shot_id,
                     "home_xs": home_xs,
                     "away_xs": away_xs,
+                    "bbox_h_ratios": bbox_h_ratios,
                 }
             )
             frame_idx += step
@@ -781,7 +940,7 @@ def scan_team_defending_moments(
         cap.release()
 
     if not samples:
-        return []
+        return ([], {"replay_filter_fallback": False}) if return_meta else []
 
     # Group contiguous samples by shot_id
     segments: List[List[Dict[str, Any]]] = []
@@ -796,7 +955,7 @@ def scan_team_defending_moments(
         segments.append(current_seg)
 
     sample_period_s = 1.0 / max(0.2, float(sample_fps))
-    moments: List[Dict[str, Any]] = []
+    candidate_entries: List[Tuple[float, Dict[str, Any]]] = []
 
     for seg_idx, seg in enumerate(segments):
         seg_start = float(seg[0]["time_s"])
@@ -810,6 +969,9 @@ def scan_team_defending_moments(
         if len(all_home_xs) < 2 or len(all_away_xs) < 1:
             continue
 
+        all_ratios = [r for s in seg for r in s.get("bbox_h_ratios", [])]
+        seg_med_h_ratio = float(np.median(all_ratios)) if all_ratios else 0.0
+
         home_mean_x = float(np.mean(all_home_xs))
         away_mean_x = float(np.mean(all_away_xs))
 
@@ -819,7 +981,6 @@ def scan_team_defending_moments(
             home_def_third = sum(1 for x in all_home_xs if x <= 0.38) / max(len(all_home_xs), 1)
             away_in_box_half = sum(1 for x in all_away_xs if x <= 0.45) / max(len(all_away_xs), 1)
             home_pin_depth = max(0.0, min(1.0, (0.50 - home_mean_x) / 0.35))
-            # Penalize segments where Home is clearly attacking in the right half
             attacking_penalty = max(0.0, (home_mean_x - 0.50) * 1.4)
         else:
             inferred_side = "right"
@@ -866,21 +1027,38 @@ def scan_team_defending_moments(
         suggested_goal = round(max(win_start, min(win_end, float(best_sample["time_s"]))), 1)
 
         threat_word = "high box threat" if pressure_score >= 65 else "defending deep" if pressure_score >= 40 else "low block check"
-        moments.append(
-            {
-                "moment_id": f"mom_{seg_idx + 1}_{int(win_start)}",
-                "start_time_s": win_start,
-                "end_time_s": win_end,
-                "suggested_goal_time_s": suggested_goal,
-                "timestamp_range_label": f"{_fmt_mmss(win_start)} – {_fmt_mmss(win_end)}",
-                "inferred_home_defending_side": inferred_side,
-                "pressure_score": pressure_score,
-                "label": f"Home pinned on {inferred_side} — {threat_word}",
-            }
+        candidate_entries.append(
+            (
+                seg_med_h_ratio,
+                {
+                    "moment_id": f"mom_{seg_idx + 1}_{int(win_start)}",
+                    "start_time_s": win_start,
+                    "end_time_s": win_end,
+                    "suggested_goal_time_s": suggested_goal,
+                    "timestamp_range_label": f"{_fmt_mmss(win_start)} – {_fmt_mmss(win_end)}",
+                    "inferred_home_defending_side": inferred_side,
+                    "pressure_score": pressure_score,
+                    "median_bbox_height_ratio": round(seg_med_h_ratio, 3),
+                    "label": f"Home pinned on {inferred_side} — {threat_word}",
+                },
+            )
         )
 
-    moments.sort(key=lambda m: m["pressure_score"], reverse=True)
-    return moments[:max_moments]
+    wide_entries = [m for ratio, m in candidate_entries if ratio <= REPLAY_MAX_BBOX_HEIGHT_RATIO]
+    replay_filter_fallback = False
+    if wide_entries:
+        moments = sorted(wide_entries, key=lambda m: m["pressure_score"], reverse=True)[:max_moments]
+    elif candidate_entries:
+        # Edge-case safeguard: all segments zoomed past 0.28 -> fall back to lowest height ratio
+        replay_filter_fallback = True
+        candidate_entries.sort(key=lambda item: (item[0], -item[1]["pressure_score"]))
+        moments = [m for _, m in candidate_entries[:max_moments]]
+    else:
+        moments = []
+
+    if return_meta:
+        return moments, {"replay_filter_fallback": replay_filter_fallback}
+    return moments
 
 
 class VideoTrackerPipeline:
@@ -1119,36 +1297,7 @@ class VideoTrackerPipeline:
             if len(long_enough_features) >= 2:
                 track_torso_features = long_enough_features
 
-            team_assignments = assign_track_teams(
-                track_torso_features=track_torso_features,
-                clusters=clusters,
-                home_cluster_id=int(home_cluster_id),
-                home_lab_center=resolved_home_lab,
-                away_lab_center=resolved_away_lab,
-            )
-
-            # Assign stable team-scoped jersey IDs (Home_1, Home_2, Away_1, ...)
-            home_counter = 1
-            away_counter = 1
-            track_to_player_meta: Dict[int, Dict[str, Any]] = {}
-            for tid in sorted(team_assignments.keys()):
-                info = team_assignments[tid]
-                team = info["team"]
-                if team == "Home":
-                    jersey = str(home_counter)
-                    home_counter += 1
-                else:
-                    jersey = str(away_counter)
-                    away_counter += 1
-                track_to_player_meta[tid] = {
-                    "player_id": f"{team}_{jersey}",
-                    "jersey_number": jersey,
-                    "team": team,
-                    "cluster_id": info["cluster_id"],
-                    "team_confidence": info["confidence"],
-                }
-
-            # Fit homography (manual calibration points or defending-half fallback for broadcast clips)
+            # Fit homography BEFORE team assignment so median pitch coords enable GK vs Official filtering
             calibrator = PitchHomographyCalibrator()
             if calibration_points and calibration_points.get("image_points"):
                 cal_info = calibrator.fit(
@@ -1164,6 +1313,65 @@ class VideoTrackerPipeline:
             else:
                 cal_info = calibrator.fit_default_trapezoid(width=width, height=height)
 
+            base_H = calibrator.H if calibrator.H is not None else np.eye(3, dtype=np.float64)
+
+            # Compute median projected pitch position per track_id for penalty-box GK preservation
+            raw_track_coords: Dict[int, List[Tuple[float, float]]] = {}
+            for rf in raw_frames:
+                M_cum = rf.get("M_cum")
+                wH = (np.asarray(base_H, dtype=np.float64) @ np.asarray(M_cum, dtype=np.float64)) if M_cum is not None else base_H
+                for tid, box in rf["tracks"]:
+                    pt = np.array([[[(float(box[0]) + float(box[2])) / 2.0, float(box[3])]]], dtype=np.float32)
+                    out = cv2.perspectiveTransform(pt, wH).reshape(2)
+                    raw_track_coords.setdefault(tid, []).append((
+                        float(np.clip(out[0], 0.0, PITCH_DIMS.length)),
+                        float(np.clip(out[1], 0.0, PITCH_DIMS.width)),
+                    ))
+            track_median_positions: Dict[int, Tuple[float, float]] = {
+                tid: (float(np.median([p[0] for p in pts])), float(np.median([p[1] for p in pts])))
+                for tid, pts in raw_track_coords.items()
+                if pts
+            }
+
+            team_assignments = assign_track_teams(
+                track_torso_features=track_torso_features,
+                clusters=clusters,
+                home_cluster_id=int(home_cluster_id),
+                home_lab_center=resolved_home_lab,
+                away_lab_center=resolved_away_lab,
+                track_median_positions=track_median_positions,
+                home_defending_side=home_defending_side,
+            )
+
+            # Assign stable team-scoped jersey IDs (Home_1, Away_1, Official_{tid})
+            home_counter = 1
+            away_counter = 1
+            officials_filtered_count = 0
+            track_to_player_meta: Dict[int, Dict[str, Any]] = {}
+            for tid in sorted(team_assignments.keys()):
+                info = team_assignments[tid]
+                team = info["team"]
+                if team == "Home":
+                    jersey = str(home_counter)
+                    home_counter += 1
+                    pid = f"Home_{jersey}"
+                elif team == "Away":
+                    jersey = str(away_counter)
+                    away_counter += 1
+                    pid = f"Away_{jersey}"
+                else:
+                    officials_filtered_count += 1
+                    jersey = "REF"
+                    pid = f"Official_{tid}"
+                track_to_player_meta[tid] = {
+                    "player_id": pid,
+                    "jersey_number": jersey,
+                    "team": team,
+                    "cluster_id": info["cluster_id"],
+                    "team_confidence": info["confidence"],
+                    "is_goalkeeper": bool(info.get("is_goalkeeper", False)),
+                }
+
             # Project player positions into metric pitch space with 4-DoF warped homography & ball Kalman filter
             player_series: Dict[str, List[Tuple[int, float, float]]] = {}
             ball_kalman = BallKalmanTracker(fps=effective_fps, max_dropout_frames=15)
@@ -1171,7 +1379,6 @@ class VideoTrackerPipeline:
             ball_kalman_bridged_frames = 0
             ball_observed_total = 0
             projected_frames_raw: List[Dict[str, Any]] = []
-            base_H = calibrator.H if calibrator.H is not None else np.eye(3, dtype=np.float64)
 
             for rf in raw_frames:
                 f_idx = rf["frame"]
@@ -1275,6 +1482,7 @@ class VideoTrackerPipeline:
                 fnum = pf["frame"]
                 home_players = []
                 away_players = []
+                officials = []
                 for pid, (px, py) in pf["pos_by_player"].items():
                     meta = meta_by_pid[pid]
                     vx, vy, spd, acc, cum_d = player_kin[pid][fnum]
@@ -1290,10 +1498,14 @@ class VideoTrackerPipeline:
                         "acceleration": acc,
                         "cumulative_distance_m": cum_d,
                     }
+                    if meta.get("is_goalkeeper"):
+                        entry["is_goalkeeper"] = True
                     if meta["team"] == "Home":
                         home_players.append(entry)
-                    else:
+                    elif meta["team"] == "Away":
                         away_players.append(entry)
+                    else:
+                        officials.append(entry)
 
                 bx, by = pf["ball_xy"]
                 bvx, bvy = pf["ball_vxy"]
@@ -1311,10 +1523,16 @@ class VideoTrackerPipeline:
                         },
                         "home_players": home_players,
                         "away_players": away_players,
+                        "officials": officials,
                         "pixel_boxes": pf["pixel_boxes"],
                         "pixel_boxes_norm": pf["pixel_boxes_norm"],
                     }
                 )
+
+            # Phase 12: Short-gap ID stitching BEFORE role assignment & GoalConcededMistakeAnalyzer
+            frames_out, tracks_stitched_count = stitch_fragmented_tracks(
+                frames_out, max_gap_frames=15, max_dist_m=2.5
+            )
 
             # Compute deterministic spatial role labels & stamp display_label/short_role onto tracking.json
             resolved_def_goal_x: Optional[float] = None
@@ -1404,6 +1622,8 @@ class VideoTrackerPipeline:
                 "ball_roi_recovered_frames": int(ball_roi_recovered_frames),
                 "ball_kalman_bridged_frames": int(ball_kalman_bridged_frames),
                 "ball_coverage_pct": round(100.0 * ball_observed_total / max(len(frames_out), 1), 1),
+                "tracks_stitched_count": int(tracks_stitched_count),
+                "officials_filtered_count": int(officials_filtered_count),
             }
             if cal_info.get("calibration_warning"):
                 tracking_quality["calibration_warning"] = cal_info["calibration_warning"]

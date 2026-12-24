@@ -470,7 +470,15 @@ class GoalConcededMistakeAnalyzer:
                 "limitations": ["Empty tracking frame input."],
             }
 
-        ordered_frames = sorted(frames, key=lambda f: int(f["frame"]))
+        def _strip_officials(frame_list: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+            cleaned: List[Dict[str, Any]] = []
+            for f in frame_list:
+                hp = [p for p in f.get("home_players", []) if not str(p.get("player_id", "")).startswith("Official") and str(p.get("team", "")) != "Official"]
+                ap = [p for p in f.get("away_players", []) if not str(p.get("player_id", "")).startswith("Official") and str(p.get("team", "")) != "Official"]
+                cleaned.append({**f, "home_players": hp, "away_players": ap})
+            return cleaned
+
+        ordered_frames = _strip_officials(sorted(frames, key=lambda f: int(f["frame"])))
         goal_x_inferred = defending_goal_x is None
         resolved_goal_x = (
             float(defending_goal_x)

@@ -213,6 +213,8 @@ def assign_sequence_role_labels(
                 px, py = p.get("x"), p.get("y")
                 if pid is None or px is None or py is None:
                     continue
+                if str(pid).startswith("Official") or str(p.get("team", "")) == "Official":
+                    continue
                 xs_by_pid[str(pid)].append(float(px))
                 ys_by_pid[str(pid)].append(float(py))
 

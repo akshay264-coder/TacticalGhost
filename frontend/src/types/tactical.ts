@@ -8,7 +8,7 @@ export interface PlayerRoleLabel {
 export interface PlayerPos {
   player_id: string;
   jersey_number: string;
-  team: 'Home' | 'Away';
+  team: 'Home' | 'Away' | 'Official';
   x: number;
   y: number;
   vx: number;
@@ -18,6 +18,7 @@ export interface PlayerPos {
   cumulative_distance_m?: number;
   display_label?: string;
   short_role?: string;
+  is_goalkeeper?: boolean;
 }
 
 export interface BallPos {
@@ -33,6 +34,7 @@ export interface TrackingFrame {
   ball: BallPos;
   home_players: PlayerPos[];
   away_players: PlayerPos[];
+  officials?: PlayerPos[];
   pixel_boxes?: Record<string, number[]>;
   pixel_boxes_norm?: Record<string, number[]>;
 }

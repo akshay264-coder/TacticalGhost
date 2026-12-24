@@ -230,13 +230,23 @@ def assign_track_teams(
     home_cluster_id: int = 0,
     home_lab_center: Optional[Sequence[float]] = None,
     away_lab_center: Optional[Sequence[float]] = None,
+    outlier_lab_threshold: float = 38.0,
+    track_median_positions: Optional[Dict[int, Tuple[float, float]]] = None,
+    home_defending_side: Optional[str] = None,
 ) -> Dict[int, Dict[str, Any]]:
     """
-    Assigns each `track_id` to 'Home' or 'Away' by nearest CIE Lab distance.
+    Assigns each `track_id` to 'Home', 'Away', or 'Official' by nearest CIE Lab distance.
 
     When `home_lab_center` and `away_lab_center` are provided, assignment is locked
     directly to the exact jersey colours selected by the user during preview (never
     re-fitting arbitrary K-Means 0/1 IDs). Otherwise falls back to `clusters`.
+
+    Phase 12 Referee/GK outlier filter:
+    When `min(delta_e_home, delta_e_away) > outlier_lab_threshold`:
+    - If `track_median_positions` places the track as the deepest player inside a
+      penalty box (x <= 18.0 or x >= 87.0, 13.0 <= y <= 55.0), preserve it as that
+      box's defending team with `is_goalkeeper=True`.
+    - Otherwise tag it as `team='Official'`.
 
     Accepts either a single Lab 3-vector per track or a sequence of per-frame Lab
     vectors per track (reduced via median for temporal robustness).
@@ -260,6 +270,23 @@ def assign_track_teams(
     else:
         return {}
 
+    # Precompute deepest track inside each penalty box (used to preserve outlier GKs)
+    left_box_candidates: List[Tuple[int, float]] = []
+    right_box_candidates: List[Tuple[int, float]] = []
+    if track_median_positions:
+        for tid_pos, (px, py) in track_median_positions.items():
+            if 13.0 <= float(py) <= 55.0:
+                if float(px) <= 18.0:
+                    left_box_candidates.append((int(tid_pos), float(px)))
+                elif float(px) >= 87.0:
+                    right_box_candidates.append((int(tid_pos), 105.0 - float(px)))
+
+    deepest_left_tid = min(left_box_candidates, key=lambda item: item[1])[0] if left_box_candidates else None
+    deepest_right_tid = min(right_box_candidates, key=lambda item: item[1])[0] if right_box_candidates else None
+
+    left_team = "Home" if home_defending_side != "right" else "Away"
+    right_team = "Away" if left_team == "Home" else "Home"
+
     assignments: Dict[int, Dict[str, Any]] = {}
     for track_id, raw_feat in track_torso_features.items():
         arr = np.asarray(raw_feat, dtype=np.float32)
@@ -274,6 +301,9 @@ def assign_track_teams(
         dists.sort(key=lambda item: item[1])
         best_cid, d_best = dists[0]
 
+        delta_e_home = next((d for cid, d in dists if cid == home_cid), d_best)
+        delta_e_away = next((d for cid, d in dists if cid == away_cid), d_best)
+
         if len(dists) >= 2:
             d_second = dists[1][1]
             margin = (d_second - d_best) / (d_second + d_best + 1e-6)
@@ -281,11 +311,33 @@ def assign_track_teams(
         else:
             confidence = 0.5
 
-        team_label = "Home" if best_cid == int(home_cluster_id) else "Away"
-        assignments[int(track_id)] = {
+        tid_int = int(track_id)
+        is_gk = False
+        if len(dists) >= 2 and min(delta_e_home, delta_e_away) > float(outlier_lab_threshold):
+            if tid_int == deepest_left_tid:
+                team_label = left_team
+                best_cid = home_cid if team_label == "Home" else away_cid
+                is_gk = True
+                confidence = 0.7
+            elif tid_int == deepest_right_tid:
+                team_label = right_team
+                best_cid = home_cid if team_label == "Home" else away_cid
+                is_gk = True
+                confidence = 0.7
+            else:
+                team_label = "Official"
+                best_cid = -1
+                confidence = 0.0
+        else:
+            team_label = "Home" if best_cid == home_cid else "Away"
+
+        assignments[tid_int] = {
             "cluster_id": best_cid,
             "team": team_label,
             "confidence": round(confidence, 3),
+            "is_goalkeeper": is_gk,
+            "delta_e_home": round(float(delta_e_home), 2),
+            "delta_e_away": round(float(delta_e_away), 2),
         }
 
     return assignments

@@ -211,6 +211,17 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
   const mainVideoRef = useRef<HTMLVideoElement | null>(null);
   const exportTimerRef = useRef<number | null>(null);
   const seekTimerRef = useRef<number | null>(null);
+  const rafIdRef = useRef<number | null>(null);
+  const lastSyncFrameRef = useRef<number>(-1);
+  const lastSyncTimeRef = useRef<number>(-1);
+  const [clearManualCalibration, setClearManualCalibration] = useState<boolean>(false);
+
+  const stopVideoRaf = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -220,8 +231,9 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
       if (seekTimerRef.current !== null) {
         window.clearTimeout(seekTimerRef.current);
       }
+      stopVideoRaf();
     };
-  }, []);
+  }, [stopVideoRaf]);
 
   // Load saved jobs
   const refreshJobs = useCallback(async () => {
@@ -257,8 +269,40 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     setClipStartS(defaultStart);
     setClipEndS(defaultEnd);
     setPreviewVersion(Date.now());
-    setCalCornersNorm([]);
-    setAutoCalibration(true);
+    // Phase 12: Hydrate persisted manual 4-point homography corners across load/reconfigure
+    const persistedCal =
+      job.manual_corners?.image_points?.length === 4
+        ? job.manual_corners
+        : job.calibration && !job.calibration.is_fallback && job.calibration.image_points?.length === 4
+          ? { image_points: job.calibration.image_points, pitch_points: job.calibration.pitch_points }
+          : null;
+    if (persistedCal) {
+      const mw = job.video_meta?.width ?? 1280;
+      const mh = job.video_meta?.height ?? 720;
+      setCalCornersNorm(
+        persistedCal.image_points.map(([px, py]) => [
+          Math.max(0, Math.min(1, px / Math.max(1, mw))),
+          Math.max(0, Math.min(1, py / Math.max(1, mh))),
+        ])
+      );
+      if (persistedCal.pitch_points?.length === 4) {
+        const matchedPreset = Object.entries(PITCH_PRESETS).find(
+          ([, preset]) =>
+            preset.points.length === 4 &&
+            preset.points.every(
+              (pt, idx) =>
+                Math.abs(pt[0] - persistedCal.pitch_points![idx][0]) < 0.2 &&
+                Math.abs(pt[1] - persistedCal.pitch_points![idx][1]) < 0.2
+            )
+        );
+        if (matchedPreset) setPitchPresetKey(matchedPreset[0]);
+      }
+      setAutoCalibration(false);
+    } else {
+      setCalCornersNorm([]);
+      setAutoCalibration(true);
+    }
+    setClearManualCalibration(false);
     setExpectedRunId(job.analysis_run_id ?? null);
     setScannedMoments([]);
     setScanMessage(null);
@@ -561,10 +605,12 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
         start_time_s: clipStartS,
         end_time_s: clipEndS,
         calibration_points: calibrationPayload,
+        clear_manual_calibration: clearManualCalibration && autoCalibration,
         sample_fps: 10.0,
         use_yolo: useYolo,
         yolo_model: yoloModel,
       });
+      setClearManualCalibration(false);
       setExpectedRunId(updated.analysis_run_id ?? null);
       setActiveJob(updated);
       setJobs((prev) => prev.map((j) => (j.job_id === updated.job_id ? updated : j)));
@@ -576,14 +622,36 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     }
   };
 
-  // Video -> Pitch sync
-  const handleMainVideoTimeUpdate = () => {
+  // Video -> Pitch sync (high-precision rAF loop during playback + event sync when paused)
+  const syncVideoFrame = useCallback(() => {
     const vid = mainVideoRef.current;
     if (!vid) return;
-    setVideoTimeS(vid.currentTime);
-    if (trackingFrames.length === 0) return;
-    const nearestIdx = findNearestFrameIndex(trackingFrames, vid.currentTime);
-    setCurrentFrameIndex(nearestIdx);
+    const t = vid.currentTime;
+    const qt = Math.round(t * 50) / 50; // 0.02s quantization avoids unnecessary re-renders
+    if (qt !== lastSyncTimeRef.current) {
+      lastSyncTimeRef.current = qt;
+      setVideoTimeS(t);
+    }
+    if (trackingFrames.length > 0) {
+      const nearestIdx = findNearestFrameIndex(trackingFrames, t);
+      if (nearestIdx !== lastSyncFrameRef.current) {
+        lastSyncFrameRef.current = nearestIdx;
+        setCurrentFrameIndex(nearestIdx);
+      }
+    }
+  }, [trackingFrames]);
+
+  const startVideoRaf = useCallback(() => {
+    stopVideoRaf();
+    const tick = () => {
+      syncVideoFrame();
+      rafIdRef.current = window.requestAnimationFrame(tick);
+    };
+    rafIdRef.current = window.requestAnimationFrame(tick);
+  }, [stopVideoRaf, syncVideoFrame]);
+
+  const handleMainVideoTimeUpdate = () => {
+    syncVideoFrame();
   };
 
   // Click mistake card -> pause video, seek, jump pitch, highlight culprit + ghost
@@ -1375,23 +1443,48 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
 
                   {/* Calibration Mode Controls */}
                   <div className="bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-3 space-y-2.5">
-                    <label className="flex items-center justify-between cursor-pointer">
-                      <div className="flex items-center space-x-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="flex items-center space-x-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={autoCalibration}
+                          onChange={(e) => {
+                            const useAuto = e.target.checked;
+                            setAutoCalibration(useAuto);
+                            if (useAuto) {
+                              setCalCornersNorm([]);
+                              setClearManualCalibration(true);
+                            } else {
+                              setClearManualCalibration(false);
+                            }
+                          }}
+                          className="accent-[#F28C28] w-4 h-4"
+                        />
                         <Crosshair className="w-4 h-4 text-[#F28C28]" />
                         <span className="text-xs font-bold text-[#171717]">
                           Use Auto Calibration (recommended for quick run)
                         </span>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={autoCalibration}
-                        onChange={(e) => {
-                          setAutoCalibration(e.target.checked);
-                          if (e.target.checked) setCalCornersNorm([]);
-                        }}
-                        className="accent-[#F28C28] w-4 h-4"
-                      />
-                    </label>
+                      </label>
+                      {!autoCalibration && calCornersNorm.length === 4 && (
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
+                            Manual 4-Point Calibration Active
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCalCornersNorm([]);
+                              setAutoCalibration(true);
+                              setClearManualCalibration(true);
+                            }}
+                            className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-white border border-[#E5E0D8] hover:border-[#F28C28] text-[10px] font-bold text-[#171717] transition"
+                          >
+                            <RotateCcw className="w-3 h-3 text-[#F28C28]" />
+                            <span>Reset to Auto-Calibration</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                     {!autoCalibration && (
                       <div className="pt-2 border-t border-[#E5E0D8] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <span className="text-[11px] text-[#525252]">
@@ -1746,6 +1839,9 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                           }
                         }
                       }}
+                      onPlay={startVideoRaf}
+                      onPause={stopVideoRaf}
+                      onEnded={stopVideoRaf}
                       onTimeUpdate={handleMainVideoTimeUpdate}
                       onSeeked={handleMainVideoTimeUpdate}
                       className="w-full h-auto block max-h-[540px] object-contain mx-auto"
@@ -1801,24 +1897,33 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                           if (!box || box.length < 4) return null;
                           const [x1, y1, x2, y2] = box;
                           const isHome = pid.startsWith('Home_');
-                          const isCulprit = culpritIds.has(pid);
+                          const isOfficial = pid.startsWith('Official_');
+                          const isCulprit = !isOfficial && culpritIds.has(pid);
                           const jersey = pid.split('_').pop() || '';
                           const framePlayer = [...currentFrame.home_players, ...currentFrame.away_players].find(
                             (p) => p.player_id === pid
                           );
                           const roleInfo = mistakesAnalysis?.player_role_labels?.[pid];
-                          const shortTag = framePlayer?.short_role || roleInfo?.short_code || `${isHome ? 'H' : 'A'}${jersey}`;
+                          const shortTag = isOfficial
+                            ? 'REF'
+                            : framePlayer?.short_role || roleInfo?.short_code || `${isHome ? 'H' : 'A'}${jersey}`;
                           const fullLabel = framePlayer?.display_label || roleInfo?.full_label || `${isHome ? 'Home' : 'Away'} #${jersey}`;
                           const culpritCallout = `KEY ERROR • ${fullLabel}`;
                           const calloutW = Math.min(0.42, Math.max(0.2, culpritCallout.length * 0.0115));
                           const tagW = Math.max(0.038, shortTag.length * 0.013 + 0.012);
                           const cx = (x1 + x2) / 2;
                           const cy = (y1 + y2) / 2;
-                          const stroke = isCulprit ? '#ef4444' : isHome ? (selectedHomeCluster?.hex_color || '#3b82f6') : '#94a3b8';
-                          const strokeWidth = isCulprit ? 0.0085 : 0.0028;
+                          const stroke = isOfficial
+                            ? '#94a3b8'
+                            : isCulprit
+                              ? '#ef4444'
+                              : isHome
+                                ? (selectedHomeCluster?.hex_color || '#3b82f6')
+                                : '#94a3b8';
+                          const strokeWidth = isCulprit ? 0.0085 : isOfficial ? 0.002 : 0.0028;
 
                           return (
-                            <g key={pid}>
+                            <g key={pid} opacity={isOfficial ? 0.45 : 1}>
                               {isCulprit && (
                                 <ellipse
                                   cx={cx}
@@ -1874,8 +1979,8 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                                     width={tagW}
                                     height={0.028}
                                     rx={0.006}
-                                    fill={isHome ? '#1d4ed8' : '#171717'}
-                                    opacity={0.82}
+                                    fill={isOfficial ? '#64748b' : isHome ? '#1d4ed8' : '#171717'}
+                                    opacity={isOfficial ? 0.72 : 0.82}
                                   />
                                   <text
                                     x={x1 + tagW / 2}

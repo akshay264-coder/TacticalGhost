@@ -107,6 +107,7 @@ export const TacticalPitch: React.FC<TacticalPitchProps> = React.memo(({
       const allPlayers = [...hf.home_players, ...hf.away_players];
 
       allPlayers.forEach(p => {
+        if (p.team === 'Official') return;
         if (config.trailTarget === 'selected' && p.player_id !== selectedPlayerId) {
           return;
         }
@@ -806,6 +807,32 @@ export const TacticalPitch: React.FC<TacticalPitchProps> = React.memo(({
             </g>
           );
         })}
+
+        {/* 13b. Filtered Match Officials (subtle low-opacity REF markers) */}
+        {(frame.officials || []).map((off) => (
+          <g key={off.player_id} opacity={0.48} className="pointer-events-none">
+            <circle
+              cx={off.x}
+              cy={toSvgY(off.y)}
+              r="1.45"
+              fill="#64748b"
+              stroke="#e2e8f0"
+              strokeWidth="0.25"
+              strokeDasharray="0.5,0.4"
+            />
+            <text
+              x={off.x}
+              y={toSvgY(off.y) + 0.5}
+              fill="#f8fafc"
+              fontSize="0.88"
+              fontWeight="bold"
+              fontFamily="monospace"
+              textAnchor="middle"
+            >
+              REF
+            </text>
+          </g>
+        ))}
 
         {/* 14. Goal Mistake Culprit Highlight & Counterfactual Ghost Overlay */}
         {activeMistake && (() => {

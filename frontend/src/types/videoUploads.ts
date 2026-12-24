@@ -11,6 +11,8 @@ export interface VideoTrackingQuality {
   ball_kalman_bridged_frames: number;
   ball_coverage_pct: number;
   calibration_warning?: string | null;
+  tracks_stitched_count?: number;
+  officials_filtered_count?: number;
 }
 
 export type VideoUploadStatus =
@@ -77,6 +79,7 @@ export interface VideoUploadJob {
   goal_timestamp_s?: number | null;
   clip_window?: { start_time_s: number; end_time_s: number } | null;
   calibration: VideoCalibrationInfo | null;
+  manual_corners?: CalibrationPointsPayload | null;
   detector_backend: string | null;
   yolo_model?: YoloModelOption | string | null;
   tracking_quality?: VideoTrackingQuality | null;
@@ -120,6 +123,7 @@ export interface ScanMomentsResponse {
   home_lab_center: [number, number, number];
   away_lab_center: [number, number, number];
   moments: CandidateMoment[];
+  replay_filter_fallback?: boolean;
 }
 
 export interface AnalyzeVideoPayload {
@@ -130,6 +134,7 @@ export interface AnalyzeVideoPayload {
   start_time_s?: number | null;
   end_time_s?: number | null;
   calibration_points?: CalibrationPointsPayload | null;
+  clear_manual_calibration?: boolean;
   sample_fps?: number;
   use_yolo?: boolean;
   yolo_model?: YoloModelOption;
