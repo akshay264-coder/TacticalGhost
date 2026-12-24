@@ -18,6 +18,7 @@ export interface VideoTrackingQuality {
 export type VideoUploadStatus =
   | 'uploaded'
   | 'queued'
+  | 'processing'
   | 'tracking'
   | 'projecting'
   | 'analyzing_mistakes'
@@ -34,6 +35,7 @@ export interface VideoUploadMeta {
   duration_s: number;
   preview_frame_index?: number;
   preview_detections_count?: number;
+  first_pitch_timestamp_s?: number | null;
 }
 
 export interface ClusterSampleBox {
@@ -60,10 +62,46 @@ export interface VideoCalibrationInfo {
   pitch_dimensions: { length: number; width: number };
 }
 
+export interface MultiGoalEntry {
+  goal_number: number;
+  label: string;
+  child_job_id: string;
+  sequence_id: string;
+  clip_start_s: number;
+  clip_end_s: number;
+  goal_timestamp_s: number;
+  home_defending_side?: 'left' | 'right' | null;
+  status: VideoUploadStatus;
+  one_line_story?: string | null;
+  who_plain?: string | null;
+  mistake_title_plain?: string | null;
+  what_went_wrong?: string | null;
+  why_opponent_scored?: string | null;
+  simple_fix?: string | null;
+  error?: string | null;
+}
+
+export interface MultiGoalItemPayload {
+  label?: string;
+  clip_start_s: number;
+  clip_end_s: number;
+  goal_timestamp_s: number;
+  home_defending_side?: 'left' | 'right';
+}
+
+export interface AnalyzeMultiGoalsPayload {
+  home_cluster_id: 0 | 1 | number;
+  use_yolo?: boolean;
+  yolo_model?: YoloModelOption;
+  manual_corners?: CalibrationPointsPayload | null;
+  goals: MultiGoalItemPayload[];
+}
+
 export interface VideoUploadJob {
   job_id: string;
   status: VideoUploadStatus;
   progress_pct: number;
+  progress_message?: string | null;
   error: string | null;
   sequence_id: string;
   original_filename: string;
@@ -80,6 +118,9 @@ export interface VideoUploadJob {
   clip_window?: { start_time_s: number; end_time_s: number } | null;
   calibration: VideoCalibrationInfo | null;
   manual_corners?: CalibrationPointsPayload | null;
+  multi_goal_jobs?: MultiGoalEntry[] | null;
+  is_multi_goal_child?: boolean;
+  parent_job_id?: string | null;
   detector_backend: string | null;
   yolo_model?: YoloModelOption | string | null;
   tracking_quality?: VideoTrackingQuality | null;

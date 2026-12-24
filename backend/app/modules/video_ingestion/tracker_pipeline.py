@@ -41,6 +41,32 @@ MAX_SPRINT_MPS = 9.8
 MIN_TRACK_DURATION_S = 0.5
 SCENE_CUT_CORREL_THRESHOLD = 0.65
 REPLAY_MAX_BBOX_HEIGHT_RATIO = 0.28
+MIN_PITCH_TURF_RATIO = 0.20
+
+
+def compute_pitch_turf_ratio(frame_bgr: np.ndarray) -> float:
+    """
+    Phase 15B: Fast HSV fraction of pixels matching broadcast-tolerant green turf
+    (H in [26, 95], S >= 30, V >= 30). Tolerates older 2005 TV grading while
+    rejecting dark intros, studio title cards, white text graphics, and crowd shots.
+    """
+    if frame_bgr is None or frame_bgr.size == 0:
+        return 0.0
+    hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
+    green_mask = cv2.inRange(
+        hsv,
+        np.array([26, 30, 30], dtype=np.uint8),
+        np.array([95, 255, 255], dtype=np.uint8),
+    )
+    return float(np.count_nonzero(green_mask)) / float(green_mask.size)
+
+
+def is_live_pitch_frame(
+    frame_bgr: np.ndarray,
+    min_turf_ratio: float = MIN_PITCH_TURF_RATIO,
+) -> bool:
+    """Returns True when `frame_bgr` shows enough green pitch turf to be live match footage."""
+    return compute_pitch_turf_ratio(frame_bgr) >= float(min_turf_ratio)
 
 
 def stitch_fragmented_tracks(
@@ -531,16 +557,18 @@ def extract_video_metadata_and_preview(
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         duration_s = round(total_frames / fps, 2) if total_frames > 0 else 0.0
 
-        # Sample up to 3 candidate frames (15%, 45%, 70%) and pick the one with most players
-        candidates = (
-            sorted({max(0, int(total_frames * r)) for r in (0.15, 0.45, 0.70)})
-            if total_frames > 3
-            else [0]
-        )
+        # Sample every ~1s across the first 45s (or full clip if shorter) to find first live pitch frame
+        scan_limit_s = min(duration_s, 45.0) if duration_s > 0 else 45.0
+        step_frames = max(1, int(round(fps * 1.0)))
+        end_scan_idx = int(round(scan_limit_s * fps)) if total_frames > 0 else step_frames * 45
+        if total_frames > 0:
+            end_scan_idx = min(total_frames - 1, end_scan_idx)
 
         best_frame = None
         best_boxes: List[List[float]] = []
         best_idx = 0
+        first_pitch_timestamp_s: Optional[float] = None
+        first_pitch_idx: Optional[int] = None
         backend_used = "custom" if detector_fn is not None else "opencv_chromatic"
 
         active_detector = detector_fn
@@ -549,6 +577,31 @@ def extract_video_metadata_and_preview(
             if yolo_fn is not None:
                 active_detector = yolo_fn
                 backend_used = backend_name
+
+        # Locate first live pitch frame (skipping intro cards / dark fades / logos)
+        live_candidate_idxs: List[int] = []
+        for idx in range(0, max(1, end_scan_idx + 1), step_frames):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            if is_live_pitch_frame(frame):
+                if first_pitch_idx is None:
+                    first_pitch_idx = idx
+                    first_pitch_timestamp_s = round(idx / fps, 2)
+                live_candidate_idxs.append(idx)
+                if len(live_candidate_idxs) >= 4:
+                    break
+
+        # Sample up to 3 candidate live-pitch frames (or fallback ratios if no green turf found)
+        if live_candidate_idxs:
+            candidates = sorted({live_candidate_idxs[0], live_candidate_idxs[len(live_candidate_idxs) // 2], live_candidate_idxs[-1]})
+        else:
+            candidates = (
+                sorted({max(0, int(total_frames * r)) for r in (0.15, 0.45, 0.70)})
+                if total_frames > 3
+                else [0]
+            )
 
         for idx in candidates:
             cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
@@ -581,6 +634,7 @@ def extract_video_metadata_and_preview(
         "duration_s": duration_s,
         "preview_frame_index": best_idx,
         "preview_detections_count": len(best_boxes),
+        "first_pitch_timestamp_s": first_pitch_timestamp_s,
     }
     return video_meta, clusters, backend_used
 
@@ -886,6 +940,11 @@ def scan_team_defending_moments(
             ok, frame = cap.read()
             if not ok or frame is None:
                 break
+
+            # Phase 15B: Skip intros, logos, title cards, dark fades & crowd-only frames
+            if not is_live_pitch_frame(frame):
+                frame_idx += step
+                continue
 
             curr_hist = compute_hsv_hist(frame)
             if is_scene_cut(prev_hist, curr_hist, threshold=SCENE_CUT_CORREL_THRESHOLD):
@@ -1238,6 +1297,9 @@ class VideoTrackerPipeline:
                             track_frame_counts[tid] = track_frame_counts.get(tid, 0) + 1
                             frame_tracks.append((tid, box))
 
+                        turf_ratio = compute_pitch_turf_ratio(frame)
+                        is_pitch = turf_ratio >= MIN_PITCH_TURF_RATIO
+
                         raw_frames.append(
                             {
                                 "frame": frame_idx,
@@ -1248,6 +1310,8 @@ class VideoTrackerPipeline:
                                 "tracks": frame_tracks,
                                 "ball_box": ball_box,
                                 "ball_source": ball_source,
+                                "is_pitch_frame": bool(is_pitch),
+                                "pitch_turf_ratio": round(turf_ratio, 3),
                             }
                         )
 
@@ -1432,6 +1496,8 @@ class VideoTrackerPipeline:
                         "frame": int(f_idx),
                         "time_s": float(rf["time_s"]),
                         "shot_id": shot_id,
+                        "is_pitch_frame": bool(rf.get("is_pitch_frame", True)),
+                        "pitch_turf_ratio": float(rf.get("pitch_turf_ratio", 1.0)),
                         "pos_by_player": pos_by_player,
                         "ball_xy": (kbx, kby),
                         "ball_vxy": (kbvx, kbvy),
@@ -1514,6 +1580,8 @@ class VideoTrackerPipeline:
                         "frame": fnum,
                         "time_s": pf["time_s"],
                         "shot_id": pf.get("shot_id", 0),
+                        "is_pitch_frame": bool(pf.get("is_pitch_frame", True)),
+                        "pitch_turf_ratio": round(float(pf.get("pitch_turf_ratio", 1.0)), 3),
                         "ball": {
                             "x": bx,
                             "y": by,

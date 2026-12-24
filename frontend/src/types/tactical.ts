@@ -409,11 +409,27 @@ export interface SimpleTakeaway {
   text: string;
 }
 
+export interface PlainLanguagePrimaryMistake {
+  who_plain: string;
+  mistake_title_plain: string;
+  what_went_wrong: string;
+  why_opponent_scored: string;
+  simple_fix: string;
+  key_timestamp_s: number;
+}
+
+export interface PlainLanguageBreakdown {
+  one_line_story: string;
+  primary_mistake: PlainLanguagePrimaryMistake;
+  other_factors_count: number;
+}
+
 export interface SimpleSummary {
   headline: string;
   threat_verdict: string;
   story_chapters: SimpleStoryChapter[];
   key_takeaways: SimpleTakeaway[];
+  plain_language_breakdown?: PlainLanguageBreakdown;
 }
 
 export interface EscapeLocalMatchup {
@@ -484,6 +500,8 @@ export interface GoalMistakeAnalysis {
   frame_range: { start: number; end: number } | null;
   total_frames: number;
   frames_analyzed: number;
+  analysis_suppressed?: boolean;
+  suppression_reason?: string | null;
   data_quality: {
     ball_coverage_pct: number;
     min_defenders: number;

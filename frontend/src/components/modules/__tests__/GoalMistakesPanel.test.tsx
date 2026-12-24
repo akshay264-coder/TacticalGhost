@@ -103,6 +103,18 @@ const mockAnalysis: GoalMistakeAnalysis = {
       { label: 'Line Discipline', text: 'Hold defensive line' },
       { label: 'Back-Post Cover', text: 'Track back-post runner' },
     ],
+    plain_language_breakdown: {
+      one_line_story: 'Your Left Centre-Back dropped too deep, keeping the striker onside to score.',
+      primary_mistake: {
+        who_plain: 'Your Left Centre-Back',
+        mistake_title_plain: 'One defender stayed too deep',
+        what_went_wrong: 'Your Left Centre-Back sat behind the defensive line.',
+        why_opponent_scored: 'That extra room kept the striker onside for an easy shot.',
+        simple_fix: 'Push up about 3 steps to stay level with the back line.',
+        key_timestamp_s: 8.0,
+      },
+      other_factors_count: 0,
+    },
   },
   defensive_accountability: [],
   timeline: [],
@@ -131,7 +143,11 @@ describe('GoalMistakesPanel', () => {
       />
     );
 
-    expect(screen.getByText('Two defenders chased the ball and left the scorer free.')).toBeInTheDocument();
+    expect(screen.getByText('Your Left Centre-Back dropped too deep, keeping the striker onside to score.')).toBeInTheDocument();
+    expect(screen.getByText(/1\. What Went Wrong/i)).toBeInTheDocument();
+    expect(screen.getByText(/2\. Why the Opponent Scored/i)).toBeInTheDocument();
+    expect(screen.getByText(/3\. The Simple Fix/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Show Fix on Pitch/i })).toBeInTheDocument();
     expect(screen.getByText(/Before the Mistake/i)).toBeInTheDocument();
     expect(screen.getByText(/The Key Mistake/i)).toBeInTheDocument();
     expect(screen.getByText(/How the Scorer Got Free/i)).toBeInTheDocument();

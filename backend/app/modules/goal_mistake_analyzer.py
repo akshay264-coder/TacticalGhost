@@ -479,6 +479,59 @@ class GoalConcededMistakeAnalyzer:
             return cleaned
 
         ordered_frames = _strip_officials(sorted(frames, key=lambda f: int(f["frame"])))
+
+        # Phase 15B: Filter out non-pitch intro/title-card/crowd frames when tagged
+        has_pitch_flags = any("is_pitch_frame" in f for f in ordered_frames)
+        if has_pitch_flags:
+            live_frames = [f for f in ordered_frames if f.get("is_pitch_frame", True) is not False]
+            if len(live_frames) < 8:
+                msg = (
+                    "No live football pitch detected in this clip window (looks like an intro, "
+                    "title card, or replay graphic). Move the window to the actual goal."
+                )
+                return {
+                    "defending_team": defending_team,
+                    "attacking_team": attacking_team,
+                    "defending_goal_x": defending_goal_x if defending_goal_x is not None else (0.0 if defending_team == "Home" else PITCH_DIMS.length),
+                    "goal_x_inferred": defending_goal_x is None,
+                    "goal_frame": None,
+                    "goal_time_s": None,
+                    "goal_timestamp_label": format_timestamp(None),
+                    "shot_event": None,
+                    "assist_event": None,
+                    "scorer_id": None,
+                    "assister_id": None,
+                    "goalkeeper_id": None,
+                    "frame_range": {"start": int(ordered_frames[0]["frame"]), "end": int(ordered_frames[-1]["frame"])},
+                    "total_frames": len(ordered_frames),
+                    "frames_analyzed": 0,
+                    "analysis_suppressed": True,
+                    "suppression_reason": "NO_PITCH_FOOTAGE",
+                    "data_quality": {
+                        "ball_coverage_pct": 0.0,
+                        "min_defenders": 0,
+                        "max_defenders": 0,
+                        "status": "NO_PITCH_FOOTAGE",
+                    },
+                    "mistakes": [],
+                    "primary_mistake": None,
+                    "max_counterfactual_reduction_pct": 0.0,
+                    "escape_breakdown": None,
+                    "chance_timeline": [],
+                    "moment_chances": None,
+                    "scorer_approach": None,
+                    "goal_finish": None,
+                    "simple_summary": None,
+                    "player_role_labels": {},
+                    "defensive_accountability": [],
+                    "timeline": [],
+                    "summary": msg,
+                    "limitations": [msg],
+                }
+            ordered_frames = live_frames
+            if goal_frame is not None and int(goal_frame) < int(ordered_frames[0]["frame"]):
+                goal_frame = None
+
         goal_x_inferred = defending_goal_x is None
         resolved_goal_x = (
             float(defending_goal_x)
@@ -761,7 +814,7 @@ class GoalConcededMistakeAnalyzer:
             escape_breakdown=escape_breakdown,
         )
 
-        # Phase 4: Plain-English "Match of the Day" simple_summary
+        # Phase 4 + 15: Plain-English "Match of the Day" simple_summary + 1 Main Mistake breakdown
         simple_summary = self._build_simple_summary(
             ordered_frames=ordered_frames,
             goal_frame_obj=goal_frame_obj,
@@ -774,6 +827,7 @@ class GoalConcededMistakeAnalyzer:
             moment_chances=moment_chances,
             scorer_approach=scorer_approach,
             goal_finish=goal_finish,
+            player_role_labels=player_role_labels,
         )
 
         primary_mistake = mistakes[0] if mistakes else None
@@ -2367,6 +2421,7 @@ class GoalConcededMistakeAnalyzer:
         moment_chances: Optional[Dict[str, Any]],
         scorer_approach: Optional[Dict[str, Any]],
         goal_finish: Optional[Dict[str, Any]],
+        player_role_labels: Optional[Dict[str, Dict[str, str]]] = None,
     ) -> Dict[str, Any]:
         """
         Plain-English 'Match of the Day' breakdown for casual football fans:
@@ -2599,11 +2654,122 @@ class GoalConcededMistakeAnalyzer:
             },
         ]
 
+        # Phase 15: Everyday Plain-English "1 Main Mistake" Breakdown (zero jargon/codes)
+        _role_code_map = {
+            "GK": "Goalkeeper",
+            "RB": "Right-Back",
+            "LB": "Left-Back",
+            "CB": "Centre-Back",
+            "LCB": "Left Centre-Back",
+            "RCB": "Right Centre-Back",
+            "DM": "Defensive Midfielder",
+            "CDM": "Defensive Midfielder",
+            "CM": "Central Midfielder",
+            "AM": "Attacking Midfielder",
+            "CAM": "Attacking Midfielder",
+            "LM": "Left Midfielder",
+            "RM": "Right Midfielder",
+            "LW": "Left Winger",
+            "RW": "Right Winger",
+            "ST": "Striker",
+            "CF": "Centre-Forward",
+        }
+
+        def _plain_role(pid: Optional[str], fallback: str) -> str:
+            if pid and player_role_labels and pid in player_role_labels:
+                info = player_role_labels[pid]
+                code = str(info.get("short_code", "")).upper().rstrip("0123456789")
+                role_txt = _role_code_map.get(code) or str(info.get("role", "")).replace("Center-", "Centre-")
+                if role_txt:
+                    return f"Your {role_txt}" if fallback == "defender" else f"the opponent's {role_txt}"
+            return "Your defender" if fallback == "defender" else "the opponent's striker"
+
+        def _steps_phrase(dist_m: float) -> str:
+            steps = max(1, int(round(max(0.75, dist_m) / 0.75)))
+            return f"about {steps} step{'s' if steps != 1 else ''}"
+
+        who_plain = _plain_role(culprit_id, "defender") if culprit_id else "Your back line"
+        opp_scorer_plain = _plain_role(scorer_id, "attacker")
+        first_live_time_s = float(ordered_frames[0].get("time_s", 0.0))
+        raw_key_ts = float(top_mistake["time_s"]) if top_mistake else goal_time_s
+        key_ts_plain = round(max(first_live_time_s, raw_key_ts), 2)
+        shift_m = 3.0
+        if ghost_fix and ghost_fix.get("ghost_position") and ghost_fix.get("actual_position"):
+            shift_m = float(np.hypot(
+                ghost_fix["ghost_position"]["x"] - ghost_fix["actual_position"]["x"],
+                ghost_fix["ghost_position"]["y"] - ghost_fix["actual_position"]["y"],
+            ))
+        steps_txt = _steps_phrase(shift_m)
+
+        if not mistakes:
+            pl_title = "Good defending — the opponent scored from a difficult shot"
+            pl_one_line = "Good defending — the opponent scored from a difficult shot."
+            pl_what = "Your defenders stayed organised and kept the opponent tightly marked."
+            pl_why = f"Even with good positioning, {opp_scorer_plain} took a tough chance cleanly and scored."
+            pl_fix = "Keep holding this compact shape and step out quickly to contest long shots."
+            who_plain = "Your back line"
+        elif mechs and mechs[0]["mechanism_type"] == "BALL_MAGNET_DOUBLE_COMMIT":
+            pl_title = "Two defenders chased the same player"
+            pl_one_line = f"Two defenders chased the ball, leaving {opp_scorer_plain} open to score."
+            pl_what = f"{who_plain} and a teammate both ran toward the player on the ball at the same time."
+            pl_why = f"That left nobody watching {opp_scorer_plain}, who got a clear shot in front of goal."
+            pl_fix = f"{who_plain} should stay back {steps_txt} toward the middle and guard the danger spot."
+        elif top_mistake and top_mistake["mistake_type"] == "LOST_MARKING_ASSIGNMENT":
+            pl_title = "Defender left the scorer unmarked"
+            pl_one_line = f"{who_plain} left {opp_scorer_plain} unmarked, giving them an easy chance to score."
+            pl_what = f"{who_plain} drifted away from {opp_scorer_plain} right before the pass arrived."
+            pl_why = f"Being free inside the danger area gave {opp_scorer_plain} time to pick a spot and score."
+            pl_fix = f"{who_plain} should stay {steps_txt} closer to {opp_scorer_plain} on the goal side."
+        elif top_mistake and top_mistake["mistake_type"] == "UNPRESSURED_BALL_CARRIER":
+            pl_title = "Too much time on the ball"
+            pl_one_line = f"{who_plain} gave the passer too much time to set up the goal."
+            pl_what = f"Nobody closed down the opponent on the ball quickly enough near your box."
+            pl_why = f"With no defender in their face, the passer picked out {opp_scorer_plain} cleanly."
+            pl_fix = f"{who_plain} should step {steps_txt} closer earlier to rush the opponent's pass."
+        elif top_mistake and top_mistake["mistake_type"] == "BROKEN_OFFSIDE_LINE":
+            pl_title = "One defender stayed too deep"
+            pl_one_line = f"{who_plain} dropped too deep, keeping {opp_scorer_plain} onside to score."
+            pl_what = f"{who_plain} sat behind the rest of your defensive line instead of stepping up together."
+            pl_why = f"That extra room kept {opp_scorer_plain} onside and opened a straight path to goal."
+            pl_fix = f"{who_plain} should push up {steps_txt} to stay level with the nearest centre-back."
+        elif top_mistake and top_mistake["mistake_type"] == "INSUFFICIENT_RECOVERY_PRESSURE":
+            pl_title = "Defender was too slow getting back"
+            pl_one_line = f"{who_plain} arrived too late to stop {opp_scorer_plain} from shooting."
+            pl_what = f"{who_plain} was caught up the pitch and had to sprint back from far away."
+            pl_why = f"{opp_scorer_plain} got the shot off cleanly before anyone could close the door."
+            pl_fix = f"{who_plain} should start {steps_txt} deeper so they can block the shot in time."
+        elif top_mistake and top_mistake["mistake_type"] == "STRETCHED_INTERLINE_GAP":
+            pl_title = "Big gap opened in front of goal"
+            pl_one_line = f"A big gap opened between midfield and defence, letting {opp_scorer_plain} score."
+            pl_what = "Your midfield pushed forward while the back line stayed deep, leaving open grass between them."
+            pl_why = f"The opponent walked straight into that gap and turned a safe moment into a big scoring chance."
+            pl_fix = f"Keep your midfield and defence about {steps_txt} closer together to shut the middle."
+        else:
+            pl_title = "Big gap opened in front of goal"
+            pl_one_line = f"Space opened in front of your goal, letting {opp_scorer_plain} get a clean shot."
+            pl_what = f"{who_plain} left too much room in the most dangerous area near your goal."
+            pl_why = f"That open space turned a safe moment into a big scoring chance for {opp_scorer_plain}."
+            pl_fix = f"{who_plain} should tuck in {steps_txt} closer to protect the middle of the box."
+
+        plain_language_breakdown = {
+            "one_line_story": pl_one_line,
+            "primary_mistake": {
+                "who_plain": who_plain,
+                "mistake_title_plain": pl_title,
+                "what_went_wrong": pl_what,
+                "why_opponent_scored": pl_why,
+                "simple_fix": pl_fix,
+                "key_timestamp_s": key_ts_plain,
+            },
+            "other_factors_count": max(0, len(mistakes) - 1),
+        }
+
         return {
             "headline": headline,
             "threat_verdict": threat_verdict,
             "story_chapters": story_chapters,
             "key_takeaways": key_takeaways,
+            "plain_language_breakdown": plain_language_breakdown,
         }
 
     def _build_accountability(

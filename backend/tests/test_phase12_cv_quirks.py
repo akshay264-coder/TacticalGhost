@@ -111,9 +111,10 @@ def _write_synthetic_two_shot_video(path: Path, fps: float = 5.0) -> None:
         cv2.rectangle(frame, (120, 200), (145, 255), (220, 120, 40), -1)  # Home 2
         cv2.rectangle(frame, (190, 170), (215, 225), (40, 40, 220), -1)   # Away 1
         writer.write(frame)
-    # Shot 1: drastically different background hue so HSV scene-cut triggers cleanly
+    # Shot 1: close-up replay angle (distinct HSV hist via stadium top band + darker turf -> passes live pitch gate & triggers scene cut)
     for _ in range(int(fps * 6)):
         frame = np.full((h, w, 3), (30, 40, 110), dtype=np.uint8)
+        frame[int(h * 0.42):, :] = (35, 115, 38)  # lower 58% green pitch (turf ratio > 0.25)
         cv2.rectangle(frame, (80, 60), (160, 240), (220, 120, 40), -1)    # Close-up Home 1 (bh=180, 50% > 28%)
         cv2.rectangle(frame, (180, 80), (260, 260), (220, 120, 40), -1)   # Close-up Home 2
         cv2.rectangle(frame, (280, 70), (360, 250), (40, 40, 220), -1)    # Close-up Away 1

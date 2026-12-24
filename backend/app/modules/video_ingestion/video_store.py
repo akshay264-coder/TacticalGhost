@@ -28,6 +28,7 @@ VIDEO_UPLOADS_DIR = str(BACKEND_DIR / "data" / "video_uploads")
 VALID_STATUSES = (
     "uploaded",
     "queued",
+    "processing",
     "tracking",
     "projecting",
     "analyzing_mistakes",
@@ -293,7 +294,7 @@ class VideoUploadStore:
                     recovered += 1
         return recovered
 
-    def list_jobs(self) -> List[Dict[str, Any]]:
+    def list_jobs(self, include_children: bool = False) -> List[Dict[str, Any]]:
         jobs: List[Dict[str, Any]] = []
         if not self.base_dir.exists():
             return jobs
@@ -301,8 +302,11 @@ class VideoUploadStore:
             if not child.is_dir():
                 continue
             status = _read_json(child / "status.json")
-            if status:
-                jobs.append(status)
+            if not status:
+                continue
+            if not include_children and status.get("is_multi_goal_child"):
+                continue
+            jobs.append(status)
         jobs.sort(key=lambda j: j.get("created_at", ""), reverse=True)
         return jobs
 
@@ -315,10 +319,13 @@ class VideoUploadStore:
             return True
 
     def list_ready_sequences(self) -> List[Dict[str, Any]]:
-        """Returns sequence metadata dicts for all ready uploaded video jobs."""
+        """Returns sequence metadata dicts for all ready uploaded video jobs (including child goals)."""
         sequences: List[Dict[str, Any]] = []
-        for job in self.list_jobs():
+        for job in self.list_jobs(include_children=True):
             if job.get("status") != "ready":
+                continue
+            # Skip multi-goal parent shell if child goal jobs carry the real tracking
+            if job.get("multi_goal_jobs"):
                 continue
             mgr = UploadedVideoSequenceManager(self, job["job_id"])
             sequences.extend(mgr.get_curated_sequences())

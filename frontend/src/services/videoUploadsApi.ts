@@ -1,4 +1,5 @@
 import {
+  AnalyzeMultiGoalsPayload,
   AnalyzeVideoPayload,
   PreviewWindowPayload,
   ScanMomentsPayload,
@@ -123,6 +124,29 @@ export async function analyzeVideoJob(
   if (!res.ok) {
     const errText = await res.text().catch(() => 'Analyze request failed');
     let msg = `Failed to start analysis (${res.status})`;
+    try {
+      const parsed = JSON.parse(errText);
+      if (parsed?.detail) msg = parsed.detail;
+    } catch {
+      if (errText) msg = errText;
+    }
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+export async function analyzeMultiGoals(
+  jobId: string,
+  payload: AnalyzeMultiGoalsPayload
+): Promise<VideoUploadJob> {
+  const res = await fetch(`${BASE_URL}/jobs/${encodeURIComponent(jobId)}/analyze-multi-goals`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => 'Multi-goal analysis request failed');
+    let msg = `Failed to start multi-goal analysis (${res.status})`;
     try {
       const parsed = JSON.parse(errText);
       if (parsed?.detail) msg = parsed.detail;

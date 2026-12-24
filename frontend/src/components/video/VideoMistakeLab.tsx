@@ -26,6 +26,7 @@ import {
 } from '../../types/tactical';
 import { CandidateMoment, VideoUploadJob, VideoUploadStatus, YoloModelOption } from '../../types/videoUploads';
 import {
+  analyzeMultiGoals,
   analyzeVideoJob,
   deleteVideoJob,
   getVideoJob,
@@ -51,6 +52,7 @@ interface VideoMistakeLabProps {
 
 const PROCESSING_STATUSES: VideoUploadStatus[] = [
   'queued',
+  'processing',
   'tracking',
   'projecting',
   'analyzing_mistakes',
@@ -213,6 +215,16 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
   const [scannedMoments, setScannedMoments] = useState<CandidateMoment[]>([]);
   const [scanningMoments, setScanningMoments] = useState<boolean>(false);
   const [scanMessage, setScanMessage] = useState<string | null>(null);
+  // Phase 15: Multi-Goal Conceded queue (Step 2) & active goal tab (Step 3: 'summary' or goal_number)
+  const [queuedGoals, setQueuedGoals] = useState<Array<{
+    id: string;
+    label: string;
+    clip_start_s: number;
+    clip_end_s: number;
+    goal_timestamp_s: number;
+    home_defending_side: 'left' | 'right';
+  }>>([]);
+  const [activeMultiGoalView, setActiveMultiGoalView] = useState<'summary' | number>('summary');
   const miniVideoRef = useRef<HTMLVideoElement | null>(null);
   const previewContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -287,9 +299,9 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     setHomeDefendingSide(job.home_defending_side === 'right' ? 'right' : 'left');
     setGoalTimestampS(job.goal_timestamp_s ?? null);
     const dur = job.video_meta?.duration_s ?? 25;
-    const defaultStart = job.clip_window?.start_time_s ?? 0;
+    const defaultStart = job.clip_window?.start_time_s ?? job.video_meta?.first_pitch_timestamp_s ?? 0;
     const defaultEnd =
-      job.clip_window?.end_time_s ?? (dur > 45 ? Math.min(dur, 25) : Math.max(1, dur));
+      job.clip_window?.end_time_s ?? (dur > 45 ? Math.min(dur, defaultStart + 25) : Math.max(1, dur));
     setClipStartS(defaultStart);
     setClipEndS(defaultEnd);
     setPreviewVersion(Date.now());
@@ -330,6 +342,22 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     setExpectedRunId(job.analysis_run_id ?? null);
     setScannedMoments([]);
     setScanMessage(null);
+    if (job.multi_goal_jobs?.length) {
+      setQueuedGoals(
+        job.multi_goal_jobs.map((g, idx) => ({
+          id: `mg_${idx}_${g.goal_timestamp_s}`,
+          label: g.label || `Goal ${idx + 1}`,
+          clip_start_s: g.clip_start_s,
+          clip_end_s: g.clip_end_s,
+          goal_timestamp_s: g.goal_timestamp_s,
+          home_defending_side: g.home_defending_side === 'right' ? 'right' : 'left',
+        }))
+      );
+      setActiveMultiGoalView(job.multi_goal_jobs.length >= 2 ? 'summary' : 1);
+    } else {
+      setQueuedGoals([]);
+      setActiveMultiGoalView('summary');
+    }
     setActiveMistake(null);
     setActiveChapterStep(null);
     setSelectedPlayerId(null);
@@ -368,17 +396,31 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     return () => window.clearInterval(timer);
   }, [activeJob, expectedRunId]);
 
-  // Fetch tracking + mistakes when active job is ready for the expected run ID
+  // Resolve currently viewed sequence ID (supports multi-goal child switching)
+  const multiGoalEntries = activeJob?.multi_goal_jobs || [];
+  const isMultiGoalReady = multiGoalEntries.length >= 2;
+  const activeMultiGoalEntry =
+    isMultiGoalReady && typeof activeMultiGoalView === 'number'
+      ? multiGoalEntries.find((g) => g.goal_number === activeMultiGoalView) ?? multiGoalEntries[0]
+      : null;
+  const activeSequenceId = activeJob
+    ? activeMultiGoalEntry
+      ? activeMultiGoalEntry.sequence_id
+      : `vid_${activeJob.job_id}`
+    : '';
+
+  // Fetch tracking + mistakes when active job (or selected multi-goal child) is ready
   useEffect(() => {
     if (!activeJob || activeJob.status !== 'ready' || forceConfigView) return;
     if (expectedRunId && activeJob.analysis_run_id !== expectedRunId) return;
+    if (isMultiGoalReady && activeMultiGoalView === 'summary') return;
     let cancelled = false;
     setAnalysisLoading(true);
     setAnalysisError(null);
     setMistakesAnalysis(null);
     setActiveMistake(null);
 
-    const seqId = `vid_${activeJob.job_id}`;
+    const seqId = activeSequenceId;
     const cacheKey = activeJob.analysis_run_id || expectedRunId || String(Date.now());
     Promise.all([
       fetchSequenceTracking(seqId, cacheKey),
@@ -389,6 +431,15 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
         setTrackingFrames(trRes.tracking.frames || []);
         setMistakesAnalysis(mRes.analysis);
         setAnalysisLoading(false);
+        const startT = activeMultiGoalEntry?.clip_start_s ?? activeJob.clip_window?.start_time_s ?? trRes.tracking.frames?.[0]?.time_s;
+        if (mainVideoRef.current && startT !== undefined) {
+          try {
+            mainVideoRef.current.currentTime = startT;
+            setVideoTimeS(startT);
+          } catch {
+            // Ignore seek errors before metadata loads
+          }
+        }
       })
       .catch((err) => {
         if (cancelled) return;
@@ -400,7 +451,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [activeJob?.job_id, activeJob?.status, activeJob?.analysis_run_id, expectedRunId, forceConfigView]);
+  }, [activeJob?.job_id, activeJob?.status, activeJob?.analysis_run_id, expectedRunId, forceConfigView, isMultiGoalReady, activeMultiGoalView, activeSequenceId]);
 
   // Measure actual rendered video content rect (handles letterboxing/pillarboxing cleanly)
   const updateVideoRenderBox = useCallback(() => {
@@ -627,19 +678,37 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
             }
           : null;
 
-      const updated = await analyzeVideoJob(activeJob.job_id, {
-        home_cluster_id: homeClusterId,
-        defending_team: 'Home',
-        home_defending_side: homeDefendingSide,
-        goal_timestamp_s: goalTimestampS,
-        start_time_s: clipStartS,
-        end_time_s: clipEndS,
-        calibration_points: calibrationPayload,
-        clear_manual_calibration: clearManualCalibration && autoCalibration,
-        sample_fps: 10.0,
-        use_yolo: useYolo,
-        yolo_model: yoloModel,
-      });
+      let updated: VideoUploadJob;
+      if (queuedGoals.length >= 2) {
+        updated = await analyzeMultiGoals(activeJob.job_id, {
+          home_cluster_id: homeClusterId,
+          use_yolo: useYolo,
+          yolo_model: yoloModel,
+          manual_corners: calibrationPayload,
+          goals: queuedGoals.slice(0, 5).map((g, idx) => ({
+            label: g.label || `Goal ${idx + 1}`,
+            clip_start_s: g.clip_start_s,
+            clip_end_s: g.clip_end_s,
+            goal_timestamp_s: g.goal_timestamp_s,
+            home_defending_side: g.home_defending_side,
+          })),
+        });
+        setActiveMultiGoalView('summary');
+      } else {
+        updated = await analyzeVideoJob(activeJob.job_id, {
+          home_cluster_id: homeClusterId,
+          defending_team: 'Home',
+          home_defending_side: homeDefendingSide,
+          goal_timestamp_s: goalTimestampS,
+          start_time_s: clipStartS,
+          end_time_s: clipEndS,
+          calibration_points: calibrationPayload,
+          clear_manual_calibration: clearManualCalibration && autoCalibration,
+          sample_fps: 10.0,
+          use_yolo: useYolo,
+          yolo_model: yoloModel,
+        });
+      }
       setClearManualCalibration(false);
       setExpectedRunId(updated.analysis_run_id ?? null);
       setActiveJob(updated);
@@ -752,7 +821,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     try {
       const res = await generateTacticalReport({
         report_type: 'goal_mistake_dossier',
-        sequence_id: `vid_${activeJob.job_id}`,
+        sequence_id: activeSequenceId || `vid_${activeJob.job_id}`,
         defending_team: 'Home',
         export_formats: ['pdf', 'html'],
       });
@@ -1412,8 +1481,8 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                     <h3 className="text-sm font-extrabold text-[#171717]">
                       Processing {activeJob.title}
                     </h3>
-                    <p className="text-xs text-[#525252] capitalize">
-                      Stage: {activeJob.status.replace('_', ' ')} ({Math.round(activeJob.progress_pct)}%)
+                    <p className="text-xs text-[#525252]">
+                      {activeJob.progress_message || `Stage: ${activeJob.status.replace('_', ' ')} (${Math.round(activeJob.progress_pct)}%)`}
                     </p>
                   </div>
                 </div>
@@ -1913,6 +1982,91 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                     </button>
                   </div>
 
+                  {/* Phase 15: Multi-Goal Conceded Queue (1–5 goals in one video) */}
+                  <div className="space-y-2 bg-white border border-[#E5E0D8] rounded-xl p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#525252]">
+                        Goals Conceded by Home Team ({queuedGoals.length}/5)
+                      </h4>
+                      <div className="flex items-center gap-1.5">
+                        {scannedMoments.length >= 2 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const top = scannedMoments.slice(0, 3);
+                              setQueuedGoals(
+                                top.map((m, idx) => ({
+                                  id: `mg_scan_${m.moment_id}`,
+                                  label: `Goal ${idx + 1}`,
+                                  clip_start_s: m.start_time_s,
+                                  clip_end_s: m.end_time_s,
+                                  goal_timestamp_s: m.suggested_goal_time_s,
+                                  home_defending_side: m.inferred_home_defending_side,
+                                }))
+                              );
+                            }}
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FEF3E8] border border-[#FCD8B3] text-[#C8640C] hover:bg-[#FDE6C9] transition"
+                          >
+                            Select Top {Math.min(3, scannedMoments.length)} Moments
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={queuedGoals.length >= 5 || clipEndS <= clipStartS}
+                          onClick={() => {
+                            const gTime =
+                              goalTimestampS !== null && goalTimestampS >= clipStartS && goalTimestampS <= clipEndS
+                                ? goalTimestampS
+                                : Math.round(((clipStartS + clipEndS) / 2) * 100) / 100;
+                            setQueuedGoals((prev) => [
+                              ...prev,
+                              {
+                                id: `mg_${Date.now()}`,
+                                label: `Goal ${prev.length + 1}`,
+                                clip_start_s: clipStartS,
+                                clip_end_s: clipEndS,
+                                goal_timestamp_s: gTime,
+                                home_defending_side: homeDefendingSide,
+                              },
+                            ]);
+                          }}
+                          className="inline-flex items-center space-x-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#171717] text-[#F5F0E6] disabled:opacity-40 transition"
+                        >
+                          <Plus className="w-3 h-3 text-[#F28C28]" />
+                          <span>Add Current Window</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {queuedGoals.length === 0 ? (
+                      <p className="text-[11px] text-[#8C857A]">
+                        Optional: add multiple goals conceded in this highlight clip (up to 5) to analyze them together.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {queuedGoals.map((g, idx) => (
+                          <div
+                            key={g.id}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#E5E0D8] text-[10px] font-bold text-[#171717]"
+                          >
+                            <span className="text-[#C8640C]">Goal {idx + 1}</span>
+                            <span className="font-mono text-[#525252]">
+                              {formatMatchTime(g.clip_start_s)}–{formatMatchTime(g.clip_end_s)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setQueuedGoals((prev) => prev.filter((item) => item.id !== g.id))}
+                              className="text-[#8C857A] hover:text-red-600 font-extrabold px-0.5"
+                              title="Remove goal"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   {/* Primary CTA */}
                   <button
                     type="button"
@@ -1928,7 +2082,11 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                     ) : (
                       <>
                         <CheckCircle2 className="w-4 h-4" />
-                        <span>Analyze Home Team Mistakes</span>
+                        <span>
+                          {queuedGoals.length >= 2
+                            ? `Analyze All ${queuedGoals.length} Goals Conceded`
+                            : 'Analyze Home Team Mistakes'}
+                        </span>
                       </>
                     )}
                   </button>
@@ -1940,7 +2098,96 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
           {/* Stage 3: Split-Screen Mistake Analysis View */}
           {showSplitView && activeJob && (
             <div className="space-y-4">
-              {/* Metadata bar */}
+              {/* Phase 15: Prominent Conceded Goals Bar for Multi-Goal Videos */}
+              {isMultiGoalReady && (
+                <div className="flex flex-wrap items-center gap-2 bg-white border border-[#E5E0D8] rounded-2xl p-2.5 shadow-sm">
+                  <button
+                    type="button"
+                    onClick={() => setActiveMultiGoalView('summary')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition whitespace-nowrap ${
+                      activeMultiGoalView === 'summary'
+                        ? 'bg-[#171717] text-[#F5F0E6]'
+                        : 'bg-[#FAF7F2] text-[#525252] hover:text-[#171717]'
+                    }`}
+                  >
+                    All {multiGoalEntries.length} Goals Summary
+                  </button>
+                  {multiGoalEntries.map((g) => (
+                    <button
+                      key={g.child_job_id}
+                      type="button"
+                      onClick={() => setActiveMultiGoalView(g.goal_number)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap ${
+                        activeMultiGoalView === g.goal_number
+                          ? 'bg-[#F28C28] text-white border-[#F28C28]'
+                          : 'bg-white text-[#171717] border-[#E5E0D8] hover:border-[#F28C28]'
+                      }`}
+                    >
+                      Goal {g.goal_number} ({formatMatchTime(g.goal_timestamp_s)})
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* All N Goals Plain-English Summary Cards */}
+              {isMultiGoalReady && activeMultiGoalView === 'summary' && (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {multiGoalEntries.map((g) => (
+                    <div
+                      key={g.child_job_id}
+                      className="bg-white border border-[#E5E0D8] rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-[#171717]">
+                            Goal {g.goal_number} Conceded ({formatMatchTime(g.goal_timestamp_s)})
+                          </span>
+                          <span
+                            className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                              g.status === 'ready'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-red-50 text-red-700 border-red-200'
+                            }`}
+                          >
+                            {g.status}
+                          </span>
+                        </div>
+                        <div className="bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-3 space-y-1.5 text-xs">
+                          <p>
+                            <strong className="text-red-700">The 1 Mistake:</strong>{' '}
+                            <span className="text-[#171717]">{g.one_line_story || g.mistake_title_plain || 'Analysis ready.'}</span>
+                          </p>
+                          {g.why_opponent_scored && (
+                            <p>
+                              <strong className="text-[#C8640C]">Why Opponent Scored:</strong>{' '}
+                              <span className="text-[#3F3F46]">{g.why_opponent_scored}</span>
+                            </p>
+                          )}
+                          {g.simple_fix && (
+                            <p>
+                              <strong className="text-emerald-700">Fix:</strong>{' '}
+                              <span className="text-[#3F3F46]">{g.simple_fix}</span>
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={g.status !== 'ready'}
+                        onClick={() => setActiveMultiGoalView(g.goal_number)}
+                        className="w-full inline-flex items-center justify-center space-x-1.5 px-3 py-2 rounded-xl bg-[#171717] hover:bg-[#2a2a2a] disabled:opacity-40 text-[#F5F0E6] text-xs font-bold transition"
+                      >
+                        <Play className="w-3.5 h-3.5 text-[#F28C28]" />
+                        <span>Watch Goal {g.goal_number} Replay &amp; Fix</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Metadata bar + Video/Pitch/Panel shown when viewing single goal or selected child goal */}
+              {(!isMultiGoalReady || activeMultiGoalView !== 'summary') && (
+              <>
               <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
                 <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold">
                   READY • vid_{activeJob.job_id}
@@ -2312,7 +2559,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                   defendingTeam="Home"
                   lockDefendingTeam={true}
                   homeJerseyHex={selectedHomeCluster?.hex_color}
-                  sequenceId={`vid_${activeJob.job_id}`}
+                  sequenceId={activeSequenceId || `vid_${activeJob.job_id}`}
                   sequenceDefendingTeam="Home"
                   activeChapterStep={activeChapterStep}
                   onSelectChapter={handleSelectChapter}
@@ -2326,6 +2573,8 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                   }}
                 />
               </div>
+              </>
+              )}
             </div>
           )}
         </section>

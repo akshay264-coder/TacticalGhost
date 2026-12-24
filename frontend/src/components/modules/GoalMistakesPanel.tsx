@@ -83,6 +83,7 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
     defendingTeam !== sequenceDefendingTeam;
 
   const [viewMode, setViewMode] = useState<'simple' | 'pro'>('simple');
+  const [showOtherFactors, setShowOtherFactors] = useState<boolean>(false);
   const [exportingPdf, setExportingPdf] = useState<boolean>(false);
   const [exportDone, setExportDone] = useState<boolean>(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -298,7 +299,20 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
         </div>
       )}
 
-      {!loading && !error && analysis && viewMode === 'simple' && ss && (() => {
+      {!loading && !error && analysis && analysis.suppression_reason === 'NO_PITCH_FOOTAGE' && (
+        <div className="p-4 bg-[#FEF3E8] border border-[#FCD8B3] rounded-2xl text-xs text-[#8A4608] flex items-start space-x-3">
+          <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-[#F28C28]" />
+          <div className="space-y-1">
+            <p className="font-extrabold text-[#171717]">No Live Football Pitch Detected</p>
+            <p className="leading-relaxed">
+              {analysis.summary ||
+                'This window looks like an intro, title card, or replay graphic. Drag the clip window past the intro onto live match footage and re-analyze.'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {!loading && !error && analysis && analysis.suppression_reason !== 'NO_PITCH_FOOTAGE' && viewMode === 'simple' && ss && (() => {
         const startPct = Math.round(
           mc?.chance_before_mistake_pct ?? ct[0]?.goal_chance_pct ?? 10
         );
@@ -317,31 +331,38 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
         );
         const meterWidth = Math.max(8, Math.min(100, Math.max(peakPct, goalPct)));
 
+        const plb = ss.plain_language_breakdown;
+        const primaryM = analysis.mistakes[0] ?? null;
+        const otherCount = plb?.other_factors_count ?? Math.max(0, analysis.mistakes.length - 1);
+
         return (
           <div className="space-y-3.5">
-            {/* Hero Dark Banner + Animated Threat Meter */}
-            <div className="bg-[#171717] text-[#F5F0E6] rounded-2xl p-5 sm:p-6 space-y-4 shadow-sm border border-[#2a2a2a]">
+            {/* Hero Dark Banner: THE 1 Main Mistake That Caused the Goal */}
+            <div className="bg-[#171717] text-[#F5F0E6] rounded-2xl p-5 sm:p-6 space-y-3.5 shadow-sm border border-[#2a2a2a]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="inline-flex items-center space-x-1.5 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#F28C28] text-white">
-                  <span>Why the Goal Happened</span>
+                  <span>{analysis.mistakes.length === 0 ? 'Defensive Summary' : 'The 1 Main Mistake'}</span>
                 </div>
-                <span className="text-[11px] font-bold text-[#FCD8B3]">
-                  {ss.threat_verdict}
-                </span>
+                {plb?.primary_mistake?.mistake_title_plain && (
+                  <span className="text-[11px] font-bold text-[#FCD8B3]">
+                    {plb.primary_mistake.mistake_title_plain}
+                  </span>
+                )}
               </div>
 
               <h4 className="text-lg sm:text-xl font-extrabold leading-snug tracking-tight text-white">
-                {ss.headline}
+                {plb?.one_line_story || ss.headline}
               </h4>
 
-              {/* Animated Threat Meter Bar (amber -> orange -> red) */}
-              <div className="space-y-2 pt-1">
-                <div className="flex items-center justify-between text-[11px] font-mono">
-                  <span className="text-amber-300 font-bold">Start {startPct}%</span>
-                  <span className="text-[#F28C28] font-bold">Peak {peakPct}%</span>
-                  <span className="text-red-400 font-bold">Goal {goalPct}%</span>
+              {/* Clean Intuition Danger Bar (no xG/decimal jargon in Simple mode) */}
+              <div className="space-y-1.5 pt-1">
+                <div className="flex items-center justify-between text-[11px] font-semibold">
+                  <span className="text-amber-300">Start of attack</span>
+                  <span className="text-red-400">
+                    {goalPct >= 45 ? 'Big scoring chance' : goalPct >= 25 ? 'Good scoring chance' : 'Tough scoring chance'}
+                  </span>
                 </div>
-                <div className="w-full h-3 rounded-full bg-white/10 overflow-hidden p-0.5">
+                <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden p-0.5">
                   <div
                     className="h-full rounded-full transition-all duration-700 ease-out"
                     style={{
@@ -350,13 +371,91 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
                     }}
                   />
                 </div>
-                <p className="text-[10px] text-[#A39E93]">
-                  {analysis.model_meta?.is_calibrated_probability
-                    ? `Calibrated ML xG (${analysis.model_meta.roc_auc !== undefined ? `ROC-AUC ${analysis.model_meta.roc_auc.toFixed(2)}` : ''}${analysis.model_meta.brier_score !== undefined ? ` • Brier ${analysis.model_meta.brier_score.toFixed(3)}` : ''})`
-                    : 'Geometric shot-threat estimate.'}
-                </p>
               </div>
             </div>
+
+            {/* Phase 15: High-Contrast 3-Step Cause & Effect Story */}
+            {plb && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                <div className="bg-white border border-[#E5E0D8] rounded-2xl p-4 space-y-1.5 min-w-0">
+                  <div className="inline-flex items-center space-x-1.5 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200">
+                    <AlertOctagon className="w-3 h-3" />
+                    <span>1. What Went Wrong</span>
+                  </div>
+                  <p className="text-xs font-bold text-[#171717]">{plb.primary_mistake.who_plain}</p>
+                  <p className="text-xs text-[#3F3F46] leading-relaxed">
+                    {plb.primary_mistake.what_went_wrong}
+                  </p>
+                </div>
+
+                <div className="bg-white border border-[#E5E0D8] rounded-2xl p-4 space-y-1.5 min-w-0">
+                  <div className="inline-flex items-center space-x-1.5 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#FEF3E8] text-[#C8640C] border border-[#FCD8B3]">
+                    <Zap className="w-3 h-3" />
+                    <span>2. Why the Opponent Scored</span>
+                  </div>
+                  <p className="text-xs text-[#3F3F46] leading-relaxed pt-0.5">
+                    {plb.primary_mistake.why_opponent_scored}
+                  </p>
+                </div>
+
+                <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 flex flex-col justify-between gap-2.5 min-w-0">
+                  <div className="space-y-1.5">
+                    <div className="inline-flex items-center space-x-1.5 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      <ShieldCheck className="w-3 h-3" />
+                      <span>3. The Simple Fix</span>
+                    </div>
+                    <p className="text-xs text-emerald-950 font-medium leading-relaxed">
+                      {plb.primary_mistake.simple_fix}
+                    </p>
+                  </div>
+                  {primaryM && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectMistake(primaryM)}
+                      className="inline-flex items-center justify-center space-x-1.5 px-3 py-1.5 rounded-xl bg-[#171717] hover:bg-[#2a2a2a] text-[#F5F0E6] text-[11px] font-bold transition"
+                    >
+                      <Ghost className="w-3.5 h-3.5 text-[#F28C28]" />
+                      <span>Show Fix on Pitch</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Collapsed Secondary Contributing Factors */}
+            {otherCount > 0 && (
+              <div className="bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowOtherFactors((prev) => !prev)}
+                  className="w-full px-3.5 py-2 flex items-center justify-between text-[11px] font-bold text-[#525252] hover:text-[#171717] transition"
+                >
+                  <span>
+                    {showOtherFactors
+                      ? `Hide ${otherCount} smaller contributing factor${otherCount === 1 ? '' : 's'}`
+                      : `Show ${otherCount} smaller contributing factor${otherCount === 1 ? '' : 's'}`}
+                  </span>
+                  <ArrowRight className={`w-3.5 h-3.5 transition-transform ${showOtherFactors ? 'rotate-90 text-[#F28C28]' : ''}`} />
+                </button>
+                {showOtherFactors && (
+                  <div className="px-3.5 pb-3 space-y-1.5 border-t border-[#E5E0D8] pt-2">
+                    {analysis.mistakes.slice(1).map((sm, idx) => (
+                      <button
+                        key={`${sm.mistake_type}-${sm.key_frame}-${idx}`}
+                        type="button"
+                        onClick={() => onSelectMistake(sm)}
+                        className="w-full text-left px-3 py-2 rounded-lg bg-white border border-[#E5E0D8] hover:border-[#F28C28] text-xs transition flex items-center justify-between gap-2"
+                      >
+                        <span className="font-semibold text-[#171717] truncate">{sm.title}</span>
+                        <span className="font-mono text-[10px] text-[#C8640C] shrink-0">
+                          {sm.timestamp_label ?? formatMatchTime(sm.time_s)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Clean Zero-Mistake Card inside Simple Breakdown */}
             {analysis.mistakes.length === 0 && (
@@ -473,7 +572,7 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
         );
       })()}
 
-      {!loading && !error && analysis && (viewMode === 'pro' || !ss) && (
+      {!loading && !error && analysis && analysis.suppression_reason !== 'NO_PITCH_FOOTAGE' && (viewMode === 'pro' || !ss) && (
         <>
           {/* Phase 3B: What Happened (Play-by-Play) Card */}
           {eb && (

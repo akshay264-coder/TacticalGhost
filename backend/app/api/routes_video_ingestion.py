@@ -85,6 +85,22 @@ class AnalyzeVideoRequest(BaseModel):
     title: Optional[str] = None
 
 
+class MultiGoalItemPayload(BaseModel):
+    label: Optional[str] = None
+    clip_start_s: float = Field(..., ge=0.0)
+    clip_end_s: float = Field(..., gt=0.0)
+    goal_timestamp_s: float = Field(..., ge=0.0)
+    home_defending_side: Optional[str] = Field(None, pattern="^(left|right)$")
+
+
+class AnalyzeMultiGoalsRequest(BaseModel):
+    home_cluster_id: int = Field(0, ge=0, le=1)
+    use_yolo: bool = True
+    yolo_model: str = "yolov8n.pt"
+    manual_corners: Optional[CalibrationPointsPayload] = None
+    goals: List[MultiGoalItemPayload] = Field(..., min_length=1, max_length=5)
+
+
 @router.post("/upload")
 def upload_video_clip(
     file: UploadFile = File(...),
@@ -148,6 +164,13 @@ def upload_video_clip(
             use_yolo=eff_yolo,
             yolo_model=safe_yolo_model,
         )
+        duration_s = float(video_meta.get("duration_s") or 0.0)
+        first_pitch = video_meta.get("first_pitch_timestamp_s")
+        default_start = float(first_pitch) if first_pitch is not None else 0.0
+        default_end = min(duration_s, default_start + 25.0) if duration_s > 0 else max(default_start + 1.0, 25.0)
+        if duration_s > 0 and default_end <= default_start:
+            default_start = 0.0
+            default_end = min(duration_s, 25.0)
         updated = default_video_store.update_status(
             job_id,
             status="uploaded",
@@ -156,6 +179,7 @@ def upload_video_clip(
             clusters=clusters,
             yolo_model=safe_yolo_model,
             detector_backend=detector_backend,
+            clip_window={"start_time_s": round(default_start, 2), "end_time_s": round(default_end, 2)},
         )
         return updated
     except OverflowError as exc:
@@ -375,10 +399,254 @@ def analyze_video_upload_job(
     return updated
 
 
+def _run_multi_goal_batch(
+    parent_job_id: str,
+    goal_entries: List[Dict[str, Any]],
+    home_cluster_id: int,
+    home_lab: Optional[List[float]],
+    away_lab: Optional[List[float]],
+    cal_dict: Optional[Dict[str, Any]],
+    use_yolo: bool,
+    yolo_model: str,
+    analysis_run_id: str,
+) -> None:
+    total = len(goal_entries)
+    parent_src = default_video_store.source_path(parent_job_id)
+    parent_preview = default_video_store.preview_path(parent_job_id)
+    parent_status = default_video_store.get_status(parent_job_id) or {}
+    parent_clusters = parent_status.get("clusters") or []
+    parent_title = parent_status.get("title") or parent_job_id
+
+    for idx, entry in enumerate(goal_entries):
+        goal_num = idx + 1
+        child_id = entry["child_job_id"]
+        entry["status"] = "processing"
+        default_video_store.update_status(
+            parent_job_id,
+            status="processing",
+            progress_pct=round(100.0 * idx / max(total, 1), 1),
+            progress_message=f"Analyzing Goal {goal_num} of {total}...",
+            multi_goal_jobs=list(goal_entries),
+        )
+
+        # Ensure child job directory shares the parent video (hardlink or copy fallback)
+        child_src = default_video_store.source_path(child_id)
+        if not child_src.exists():
+            child_src.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.link(str(parent_src), str(child_src))
+            except OSError:
+                shutil.copy2(str(parent_src), str(child_src))
+        child_preview = default_video_store.preview_path(child_id)
+        if parent_preview.exists() and not child_preview.exists():
+            try:
+                shutil.copy2(str(parent_preview), str(child_preview))
+            except OSError:
+                pass
+
+        default_video_store.update_status(
+            child_id,
+            clusters=parent_clusters,
+            home_cluster_id=home_cluster_id,
+            home_lab_center=home_lab,
+            away_lab_center=away_lab,
+            defending_team="Home",
+            home_defending_side=entry.get("home_defending_side"),
+            goal_timestamp_s=entry["goal_timestamp_s"],
+            clip_window={"start_time_s": entry["clip_start_s"], "end_time_s": entry["clip_end_s"]},
+            manual_corners=cal_dict,
+            is_multi_goal_child=True,
+            parent_job_id=parent_job_id,
+            title=f"{parent_title} — {entry['label']}",
+        )
+
+        child_final = pipeline.run_job(
+            job_id=child_id,
+            home_cluster_id=home_cluster_id,
+            defending_team="Home",
+            home_defending_side=entry.get("home_defending_side"),
+            goal_timestamp_s=entry["goal_timestamp_s"],
+            start_time_s=entry["clip_start_s"],
+            end_time_s=entry["clip_end_s"],
+            calibration_points=cal_dict,
+            sample_fps=10.0,
+            use_yolo=use_yolo,
+            yolo_model=yolo_model,
+            analysis_run_id=f"{analysis_run_id}_g{goal_num}",
+            home_lab_center=home_lab,
+            away_lab_center=away_lab,
+        )
+
+        entry["status"] = child_final.get("status", "failed")
+        mistakes_data = default_video_store.get_mistakes(child_id) or {}
+        plb = (mistakes_data.get("simple_summary") or {}).get("plain_language_breakdown") or {}
+        pm = plb.get("primary_mistake") or {}
+        entry["one_line_story"] = plb.get("one_line_story")
+        entry["who_plain"] = pm.get("who_plain")
+        entry["mistake_title_plain"] = pm.get("mistake_title_plain")
+        entry["what_went_wrong"] = pm.get("what_went_wrong")
+        entry["why_opponent_scored"] = pm.get("why_opponent_scored")
+        entry["simple_fix"] = pm.get("simple_fix")
+        entry["error"] = child_final.get("error")
+
+    any_ready = any(e["status"] == "ready" for e in goal_entries)
+    default_video_store.update_status(
+        parent_job_id,
+        status="ready" if any_ready else "failed",
+        progress_pct=100.0,
+        progress_message=f"Analyzed {sum(1 for e in goal_entries if e['status'] == 'ready')} of {total} goals",
+        multi_goal_jobs=goal_entries,
+        error=None if any_ready else "All goal windows failed to analyze.",
+    )
+
+
+@router.post("/jobs/{job_id}/analyze-multi-goals")
+def analyze_multi_goals_job(
+    job_id: str,
+    req: AnalyzeMultiGoalsRequest,
+    background_tasks: BackgroundTasks,
+):
+    """
+    Phase 15: Analyzes 1–5 conceded-goal windows inside ONE uploaded video file.
+    Stores each goal as a linked child job (`{job_id}_g{i}`, `vid_{job_id}_g{i}`)
+    and persists all of them into SQLite for Cross-Goal analytics.
+    """
+    _validate_job_id_param(job_id)
+    status = default_video_store.get_status(job_id)
+    if not status:
+        raise HTTPException(status_code=404, detail=f"Video job {job_id} not found")
+    source_path = default_video_store.source_path(job_id)
+    if not source_path.exists():
+        raise HTTPException(status_code=400, detail=f"Source video missing for job {job_id}")
+
+    duration_s = float((status.get("video_meta") or {}).get("duration_s") or 0.0)
+    try:
+        safe_yolo_model = validate_yolo_model(req.yolo_model)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # Validate each goal window against duration_s
+    validated_goals: List[Dict[str, Any]] = []
+    for idx, g in enumerate(req.goals):
+        if g.clip_end_s <= g.clip_start_s:
+            raise HTTPException(status_code=400, detail=f"Goal {idx + 1}: clip_end_s must be > clip_start_s.")
+        if duration_s > 0 and g.clip_end_s > duration_s + 0.5:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Goal {idx + 1}: clip_end_s ({g.clip_end_s:.1f}s) exceeds video duration ({duration_s:.1f}s).",
+            )
+        if g.goal_timestamp_s < g.clip_start_s - 0.5 or g.goal_timestamp_s > g.clip_end_s + 0.5:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Goal {idx + 1}: goal_timestamp_s ({g.goal_timestamp_s:.1f}s) must lie within the clip window.",
+            )
+        try:
+            win_s, win_e = resolve_clip_window(duration_s, g.clip_start_s, min(g.clip_end_s, duration_s if duration_s > 0 else g.clip_end_s))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Goal {idx + 1}: {exc}") from exc
+        validated_goals.append(
+            {
+                "goal_number": idx + 1,
+                "label": (g.label or f"Goal {idx + 1}").strip(),
+                "child_job_id": f"{job_id}_g{idx + 1}",
+                "sequence_id": f"vid_{job_id}_g{idx + 1}",
+                "clip_start_s": win_s,
+                "clip_end_s": win_e,
+                "goal_timestamp_s": round(max(win_s, min(win_e, g.goal_timestamp_s)), 2),
+                "home_defending_side": g.home_defending_side or status.get("home_defending_side") or "left",
+                "status": "queued",
+                "one_line_story": None,
+                "who_plain": None,
+                "mistake_title_plain": None,
+                "what_went_wrong": None,
+                "why_opponent_scored": None,
+                "simple_fix": None,
+            }
+        )
+
+    # Clean up any prior child jobs from an earlier multi-goal run on this parent
+    for old_entry in (status.get("multi_goal_jobs") or []):
+        old_cid = old_entry.get("child_job_id")
+        if old_cid:
+            default_video_store.delete_job(old_cid)
+            evict_sequence_cache(f"vid_{old_cid}")
+            try:
+                from app.modules.analytics_db import default_analytics_db
+                default_analytics_db.delete_by_sequence(f"vid_{old_cid}")
+            except Exception:
+                pass
+
+    # Create fresh child job records synchronously before queueing
+    for entry in validated_goals:
+        default_video_store.create_job(
+            original_filename=status.get("original_filename") or "source.mp4",
+            title=f"{status.get('title') or job_id} — {entry['label']}",
+            job_id=entry["child_job_id"],
+        )
+
+    clusters = status.get("clusters") or []
+    home_lab, away_lab = resolve_team_lab_centers(clusters, req.home_cluster_id)
+    cal_dict = (
+        req.manual_corners.model_dump()
+        if req.manual_corners is not None
+        else (status.get("manual_corners") or None)
+    )
+    analysis_run_id = uuid.uuid4().hex
+    eff_yolo = _effective_use_yolo(req.use_yolo)
+
+    updated = default_video_store.update_status(
+        job_id,
+        status="processing",
+        progress_pct=0.0,
+        progress_message=f"Analyzing Goal 1 of {len(validated_goals)}...",
+        error=None,
+        analysis_run_id=analysis_run_id,
+        home_cluster_id=req.home_cluster_id,
+        home_lab_center=home_lab,
+        away_lab_center=away_lab,
+        yolo_model=safe_yolo_model,
+        manual_corners=cal_dict,
+        multi_goal_jobs=validated_goals,
+    )
+
+    background_tasks.add_task(
+        _run_multi_goal_batch,
+        parent_job_id=job_id,
+        goal_entries=validated_goals,
+        home_cluster_id=req.home_cluster_id,
+        home_lab=home_lab,
+        away_lab=away_lab,
+        cal_dict=cal_dict,
+        use_yolo=eff_yolo,
+        yolo_model=safe_yolo_model,
+        analysis_run_id=analysis_run_id,
+    )
+    return updated
+
+
 @router.delete("/jobs/{job_id}")
 def delete_video_upload_job(job_id: str):
-    """Deletes an uploaded video job, its cached sequence entry, and matching SQLite rows."""
+    """Deletes an uploaded video job, any multi-goal child jobs, caches, and matching SQLite rows."""
     _validate_job_id_param(job_id)
+    existing = default_video_store.get_status(job_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail=f"Video job {job_id} not found")
+
+    # Cascade-delete linked multi-goal child jobs first
+    child_ids = [
+        str(entry["child_job_id"])
+        for entry in (existing.get("multi_goal_jobs") or [])
+        if entry.get("child_job_id")
+    ]
+    for cid in child_ids:
+        default_video_store.delete_job(cid)
+        evict_sequence_cache(f"vid_{cid}")
+        try:
+            from app.modules.analytics_db import default_analytics_db
+            default_analytics_db.delete_by_sequence(f"vid_{cid}")
+        except Exception:
+            pass
+
     deleted = default_video_store.delete_job(job_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Video job {job_id} not found")
@@ -389,7 +657,10 @@ def delete_video_upload_job(job_id: str):
         default_analytics_db.delete_by_sequence(seq_id)
     except Exception:
         pass
-    return {"deleted": True, "job_id": job_id}
+    resp: Dict[str, Any] = {"deleted": True, "job_id": job_id}
+    if child_ids:
+        resp["deleted_children"] = child_ids
+    return resp
 
 
 def _generate_demo_broadcast_clip(output_path: Path, fps: float = 15.0, duration_s: float = 10.0) -> None:
