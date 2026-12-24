@@ -7,7 +7,9 @@ import {
   TrackQualitySummary
 } from '../types/video';
 
-const API_BASE = '/api/video-intelligence';
+import { apiUrl } from './apiBase';
+
+const API_BASE = apiUrl('/api/video-intelligence');
 
 export async function uploadVideoFile(file: File): Promise<VideoJobStatus> {
   const formData = new FormData();

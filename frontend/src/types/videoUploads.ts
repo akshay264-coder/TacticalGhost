@@ -10,6 +10,7 @@ export interface VideoTrackingQuality {
   ball_roi_recovered_frames: number;
   ball_kalman_bridged_frames: number;
   ball_coverage_pct: number;
+  calibration_warning?: string | null;
 }
 
 export type VideoUploadStatus =

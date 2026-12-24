@@ -64,14 +64,14 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
               </div>
               <div className="flex items-center space-x-1.5 font-medium">
                 <CheckCircle2 className="w-4 h-4 text-[#F28C28]" />
-                <span>7 Epistemic Evidence Tiers</span>
+                <span>4 Epistemic Evidence Tiers</span>
               </div>
             </div>
           </div>
 
           <div className="flex flex-col sm:flex-row lg:flex-col gap-3 min-w-[240px]">
             <button
-              onClick={() => onNavigate('video')}
+              onClick={() => onNavigate('video-lab')}
               className="inline-flex items-center justify-center space-x-2 px-6 py-3.5 rounded-xl bg-[#F28C28] hover:bg-[#E07B18] text-white font-bold text-sm shadow-sm transition active:scale-[0.98]"
             >
               <UploadCloud className="w-5 h-5" />
@@ -207,9 +207,9 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
             </div>
           </div>
 
-          {/* Card: Video Intelligence */}
+          {/* Card: Video Mistake Lab */}
           <div
-            onClick={() => onNavigate('video')}
+            onClick={() => onNavigate('video-lab')}
             className="group p-5 rounded-2xl bg-white border border-[#E5E0D8] hover:border-[#F28C28] hover:shadow-md transition cursor-pointer flex flex-col justify-between"
           >
             <div>

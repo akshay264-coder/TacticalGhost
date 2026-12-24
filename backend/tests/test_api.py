@@ -18,7 +18,7 @@ from app.main import health_check
 
 def test_api_health():
     res = health_check()
-    assert res["status"] == "healthy"
+    assert res["status"] == "ok"
     assert "modules" in res
     assert len(res["modules"]) >= 5
 

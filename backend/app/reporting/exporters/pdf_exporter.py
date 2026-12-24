@@ -57,17 +57,17 @@ class PdfReportExporter:
                     f"--print-to-pdf={output_pdf_path}",
                     th_path
                 ]
-                res = subprocess.run(cmd, capture_output=True, timeout=25)
+                subprocess.run(cmd, capture_output=True, timeout=25)
                 if os.path.exists(output_pdf_path) and os.path.getsize(output_pdf_path) > 1000:
-                    # Clean up temp html
-                    if os.path.exists(th_path) and th_path.endswith(".tmp.html"):
-                        try:
-                            os.remove(th_path)
-                        except Exception:
-                            pass
                     return True
-            except Exception as e:
+            except Exception:
                 pass
+            finally:
+                if th_path and th_path.endswith(".tmp.html") and os.path.exists(th_path):
+                    try:
+                        os.remove(th_path)
+                    except Exception:
+                        pass
 
         # 2. In-Process Fallback: ReportLab Vector Engine
         return PdfReportExporter._export_reportlab_fallback(report, output_pdf_path)
@@ -180,23 +180,36 @@ class PdfReportExporter:
                 textColor=colors.HexColor("#ea580c")
             )
 
+            from xml.sax.saxutils import escape as xml_escape
+            import re
+
+            def _esc(val: object) -> str:
+                return xml_escape(str(val or ""))
+
+            def _md_to_rl(text: str) -> str:
+                escaped = xml_escape(text)
+                escaped = re.sub(r"^#+\s*", "", escaped, flags=re.MULTILINE)
+                escaped = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escaped)
+                escaped = re.sub(r"\*(.+?)\*", r"<i>\1</i>", escaped)
+                return escaped
+
             story = []
 
             # Cover Title Banner
             meta = report.metadata
-            story.append(Paragraph(meta.report_type.value.replace('_', ' '), tag_style))
-            story.append(Paragraph(meta.title, title_style))
-            story.append(Paragraph(meta.subtitle, subtitle_style))
+            story.append(Paragraph(_esc(meta.report_type.value.replace('_', ' ')), tag_style))
+            story.append(Paragraph(_esc(meta.title), title_style))
+            story.append(Paragraph(_esc(meta.subtitle), subtitle_style))
 
             # Metadata Table
             meta_data = [
                 [
-                    Paragraph("<b>Report ID:</b> " + meta.report_id, body_style),
-                    Paragraph("<b>Generated:</b> " + meta.generated_at[:10], body_style)
+                    Paragraph("<b>Report ID:</b> " + _esc(meta.report_id), body_style),
+                    Paragraph("<b>Generated:</b> " + _esc(meta.generated_at[:10]), body_style)
                 ],
                 [
-                    Paragraph("<b>Source Matches:</b> " + ", ".join(meta.source_matches), body_style),
-                    Paragraph("<b>Methodology:</b> " + meta.methodology_version, body_style)
+                    Paragraph("<b>Source Matches:</b> " + _esc(", ".join(meta.source_matches)), body_style),
+                    Paragraph("<b>Methodology:</b> " + _esc(meta.methodology_version), body_style)
                 ]
             ]
             meta_table = Table(meta_data, colWidths=[250, 265])
@@ -212,23 +225,23 @@ class PdfReportExporter:
 
             # Sections
             for sec in report.sections:
-                story.append(Paragraph(f"{sec.section_number}. {sec.title}", h2_style))
+                story.append(Paragraph(f"{sec.section_number}. {_esc(sec.title)}", h2_style))
                 for p in sec.content_markdown.split("\n\n"):
                     p_clean = p.strip()
                     if p_clean:
-                        import re
-                        p_clean = re.sub(r"^#+\s*", "", p_clean, flags=re.MULTILINE)
-                        p_clean = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", p_clean)
-                        p_clean = re.sub(r"\*(.+?)\*", r"<i>\1</i>", p_clean)
-                        p_clean = p_clean.replace("&", "&amp;")
-                        story.append(Paragraph(p_clean, body_style))
+                        story.append(Paragraph(_md_to_rl(p_clean), body_style))
                 story.append(Spacer(1, 8))
 
             # Recommendations
             if report.recommendations:
                 story.append(Paragraph("Strategic Recommendations", h2_style))
                 for r in report.recommendations:
-                    rec_p = Paragraph(f"<b>[{r.priority}] {r.headline}</b><br/>{r.details}<br/><i>Risks: {'; '.join(r.counter_risks)}</i>", body_style)
+                    rec_p = Paragraph(
+                        f"<b>[{_esc(r.priority)}] {_esc(r.headline)}</b><br/>"
+                        f"{_esc(r.details)}<br/>"
+                        f"<i>Risks: {_esc('; '.join(r.counter_risks))}</i>",
+                        body_style,
+                    )
                     story.append(rec_p)
                     story.append(Spacer(1, 6))
 
@@ -236,7 +249,7 @@ class PdfReportExporter:
             story.append(Spacer(1, 10))
             story.append(Paragraph("<b>Analytical Limitations:</b>", tag_style))
             for lim in report.limitations:
-                story.append(Paragraph(f"• {lim}", body_style))
+                story.append(Paragraph(f"• {_esc(lim)}", body_style))
 
             doc.build(story, canvasmaker=NumberedCanvas)
             return os.path.exists(output_pdf_path) and os.path.getsize(output_pdf_path) > 500

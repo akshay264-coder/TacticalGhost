@@ -3,6 +3,8 @@ TacticalGhost — Main FastAPI Application Entrypoint.
 "See the game beyond the ball."
 """
 
+import os
+from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes_sequences import router as sequences_router
@@ -26,11 +28,22 @@ app = FastAPI(
     openapi_url="/api/openapi.json"
 )
 
-# Enable CORS for frontend development
+# Env-driven CORS origins (defaults to local Vite / preview ports)
+_DEFAULT_ORIGINS = (
+    "http://localhost:5173,"
+    "http://localhost:3000,"
+    "http://localhost:4173,"
+    "http://127.0.0.1:5173,"
+    "http://127.0.0.1:3000,"
+    "http://127.0.0.1:4173"
+)
+_raw_origins = os.getenv("ALLOWED_ORIGINS", _DEFAULT_ORIGINS)
+ALLOWED_ORIGINS = [o.strip() for o in _raw_origins.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # In local dev
-    allow_credentials=True,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials="*" not in ALLOWED_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -51,10 +64,34 @@ app.include_router(cross_goal_router, prefix="/api")
 
 @app.get("/api/health")
 def health_check():
+    xg_ready = False
+    try:
+        from app.modules.xg_model import get_default_xg_model
+        xg_ready = get_default_xg_model()._calibrated_clf is not None
+    except Exception:
+        xg_ready = False
+
+    db_ready = False
+    try:
+        from app.modules.analytics_db import default_analytics_db
+        _ = default_analytics_db.count_analyses()
+        db_ready = True
+    except Exception:
+        db_ready = False
+
+    data_dir = Path(__file__).resolve().parent.parent / "data" / "metrica_sample"
+    metrica_ready = (
+        (data_dir / "Sample_Game_1_RawEventsData.csv").exists()
+        and (data_dir / "Sample_Game_2_RawEventsData.csv").exists()
+    )
+
     return {
-        "status": "healthy",
+        "status": "ok",
         "app": "TacticalGhost",
-        "version": "1.0.0",
+        "version": "2.0.0",
+        "xg_model_ready": xg_ready,
+        "analytics_db_ready": db_ready,
+        "metrica_data_available": metrica_ready,
         "modules": [
             "Space Creation Intelligence",
             "Defensive Vulnerability Detection",

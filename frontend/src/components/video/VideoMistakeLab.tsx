@@ -209,6 +209,19 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
   const [showClipsDrawer, setShowClipsDrawer] = useState<boolean>(false);
   const [videoRenderBox, setVideoRenderBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const mainVideoRef = useRef<HTMLVideoElement | null>(null);
+  const exportTimerRef = useRef<number | null>(null);
+  const seekTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (exportTimerRef.current !== null) {
+        window.clearTimeout(exportTimerRef.current);
+      }
+      if (seekTimerRef.current !== null) {
+        window.clearTimeout(seekTimerRef.current);
+      }
+    };
+  }, []);
 
   // Load saved jobs
   const refreshJobs = useCallback(async () => {
@@ -655,7 +668,13 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
       link.click();
       document.body.removeChild(link);
       setExportDone(true);
-      window.setTimeout(() => setExportDone(false), 3000);
+      if (exportTimerRef.current !== null) {
+        window.clearTimeout(exportTimerRef.current);
+      }
+      exportTimerRef.current = window.setTimeout(() => {
+        setExportDone(false);
+        exportTimerRef.current = null;
+      }, 3000);
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : 'Failed to export PDF dossier.');
     } finally {
@@ -688,7 +707,10 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     setClipEndS(newEnd);
     setGoalTimestampS(Math.round(t * 100) / 100);
     setForceConfigView(true);
-    window.setTimeout(() => {
+    if (seekTimerRef.current !== null) {
+      window.clearTimeout(seekTimerRef.current);
+    }
+    seekTimerRef.current = window.setTimeout(() => {
       if (miniVideoRef.current) {
         try {
           miniVideoRef.current.currentTime = t;
@@ -696,6 +718,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
           // Ignore seek errors before metadata loads
         }
       }
+      seekTimerRef.current = null;
     }, 150);
   };
 
@@ -1682,6 +1705,13 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                   </span>
                 )}
               </div>
+
+              {activeJob.tracking_quality?.calibration_warning && (
+                <div className="flex items-start space-x-2 rounded-xl border border-[#FCD8B3] bg-[#FEF3E8] px-3 py-2 text-xs text-[#8A4608]">
+                  <AlertCircle className="w-4 h-4 text-[#F28C28] shrink-0 mt-0.5" />
+                  <span>{activeJob.tracking_quality.calibration_warning}</span>
+                </div>
+              )}
 
               {/* Left Video + Right TacticalPitch */}
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">

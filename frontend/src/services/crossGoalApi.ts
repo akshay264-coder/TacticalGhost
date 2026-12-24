@@ -6,7 +6,9 @@ import {
   XgModelValidationReport,
 } from '../types/crossGoal';
 
-const BASE_URL = '/api/analytics/cross-goal';
+import { apiUrl } from './apiBase';
+
+const BASE_URL = apiUrl('/api/analytics/cross-goal');
 
 export async function fetchCrossGoalSummary(
   sourceType: CrossGoalSourceFilter = 'all',

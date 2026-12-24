@@ -15,7 +15,9 @@ import {
   MatchPreparationReport
 } from '../types/coach';
 
-const API_BASE = '/api/coach';
+import { apiUrl } from './apiBase';
+
+const API_BASE = apiUrl('/api/coach');
 
 export async function fetchCoachStatus(): Promise<any> {
   const res = await fetch(`${API_BASE}/status`);

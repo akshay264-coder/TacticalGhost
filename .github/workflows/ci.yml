@@ -21,16 +21,17 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
-      - name: Install backend dependencies
+      - name: Install backend dependencies (CPU-only PyTorch)
         run: |
           python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
           pip install -r backend/requirements.txt
 
       - name: Run pytest suite
         run: python -m pytest backend/tests -q
 
   frontend:
-    name: Frontend Build (TypeScript + Vite)
+    name: Frontend Tests & Build (Vitest + TypeScript + Vite)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -45,6 +46,9 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
+
+      - name: Run Vitest suite
+        run: npm test --prefix frontend
 
       - name: Build production bundle
         run: npm run build --prefix frontend

@@ -11,7 +11,9 @@ import {
   GoalMistakesResponse
 } from '../types/tactical';
 
-const BASE_URL = '/api';
+import { apiUrl } from './apiBase';
+
+const BASE_URL = apiUrl('/api');
 
 export async function fetchSequences(): Promise<SequenceMeta[]> {
   const res = await fetch(`${BASE_URL}/sequences`);

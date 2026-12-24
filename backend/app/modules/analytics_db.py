@@ -119,6 +119,19 @@ class AnalyticsDB:
             row = conn.execute("SELECT COUNT(*) AS cnt FROM goal_analyses").fetchone()
             return int(row["cnt"]) if row else 0
 
+    def delete_by_sequence(self, sequence_id: str) -> int:
+        """
+        Deletes all `goal_analyses` rows matching `sequence_id` (foreign-key cascade
+        removes child `mistake_records` and `escape_records`). Returns rows deleted.
+        """
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM goal_analyses WHERE sequence_id = ?",
+                (str(sequence_id),),
+            )
+            conn.commit()
+            return int(cur.rowcount or 0)
+
     def upsert_goal_analysis(
         self,
         sequence_meta: Dict[str, Any],
@@ -157,6 +170,14 @@ class AnalyticsDB:
         updated_at = _utc_now_iso()
 
         with self._lock, self._connect() as conn:
+            # For uploaded video clips, remove any opposite-team rows from earlier configs
+            # so switching Home <-> Away never leaves stale duplicate analyses behind.
+            if sequence_id.startswith("vid_"):
+                conn.execute(
+                    "DELETE FROM goal_analyses WHERE sequence_id = ? AND analysis_key != ?",
+                    (sequence_id, analysis_key),
+                )
+
             conn.execute(
                 """
                 INSERT INTO goal_analyses (

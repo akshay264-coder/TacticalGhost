@@ -26,6 +26,7 @@ import {
   fetchPitchControlSurface,
   fetchGoalMistakes
 } from './services/api';
+import { apiUrl } from './services/apiBase';
 import { TacticalPitch } from './components/pitch/TacticalPitch';
 import { PlaybackControls } from './components/controls/PlaybackControls';
 import { VisualizationControlPanel } from './components/controls/VisualizationControlPanel';
@@ -164,6 +165,23 @@ export default function App() {
   const [selectedPlayer, setSelectedPlayer] = useState<PlayerPos | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [backendOffline, setBackendOffline] = useState<boolean>(false);
+  const [offlineDismissed, setOfflineDismissed] = useState<boolean>(false);
+
+  const checkBackendHealth = useCallback(async () => {
+    try {
+      const res = await fetch(apiUrl('/api/health'));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setBackendOffline(false);
+    } catch {
+      setBackendOffline(true);
+      setOfflineDismissed(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    checkBackendHealth();
+  }, [checkBackendHealth]);
 
   const animFrameRef = useRef<number | null>(null);
   const lastTickRef = useRef<number>(performance.now());
@@ -609,6 +627,38 @@ export default function App() {
           </div>
         )}
       </header>
+
+      {/* Graceful Backend Offline / Cold-Start Banner */}
+      {backendOffline && !offlineDismissed && (
+        <div className="bg-[#FEF3E8] border-b border-[#FCD8B3] px-6 py-2.5 flex items-center justify-between text-xs text-[#8A4608]">
+          <div className="flex items-center space-x-2">
+            <AlertTriangle className="w-4 h-4 text-[#F28C28] shrink-0" />
+            <span>
+              Backend API is starting up or unreachable. Free cloud instances can take ~30s on cold start.
+            </span>
+          </div>
+          <div className="flex items-center space-x-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                checkBackendHealth();
+                loadInitialSequences();
+              }}
+              className="inline-flex items-center space-x-1 px-2.5 py-1 rounded bg-[#F28C28] hover:bg-[#E07B18] text-white font-bold transition"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Retry</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setOfflineDismissed(true)}
+              className="px-2 py-1 rounded hover:bg-[#FCD8B3]/40 text-[#8A4608] font-medium transition"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Error Banner */}
       {error && (

@@ -258,7 +258,11 @@ def test_goal_mistake_dossier_report_structure(reporting_engine):
         assert rep is not None
         assert rep.metadata.report_type == ReportType.GOAL_MISTAKE_DOSSIER
         assert [s.section_number for s in rep.sections] == [1, 2, 3, 4, 5]
-        assert any("NOT a calibrated historical Expected Goals" in lim for lim in rep.limitations)
+        assert any(
+            ("calibrated scikit-learn logistic regression model" in lim)
+            or ("NOT a calibrated historical Expected Goals" in lim)
+            for lim in rep.limitations
+        )
         assert "0v0" not in rep.sections[1].content_markdown
         assert len(rep.visualizations) == 1
         assert "<svg" in rep.visualizations[0].svg_content

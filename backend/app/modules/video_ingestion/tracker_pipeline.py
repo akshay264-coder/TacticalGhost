@@ -1405,6 +1405,8 @@ class VideoTrackerPipeline:
                 "ball_kalman_bridged_frames": int(ball_kalman_bridged_frames),
                 "ball_coverage_pct": round(100.0 * ball_observed_total / max(len(frames_out), 1), 1),
             }
+            if cal_info.get("calibration_warning"):
+                tracking_quality["calibration_warning"] = cal_info["calibration_warning"]
 
             final_status = self.store.update_status(
                 job_id,
@@ -1437,8 +1439,10 @@ class VideoTrackerPipeline:
                     from app.modules.analytics_db import default_analytics_db
                     target_db = default_analytics_db
                 if target_db is not None:
+                    seq_id = f"vid_{job_id}"
+                    target_db.delete_by_sequence(seq_id)
                     seq_meta = {
-                        "sequence_id": f"vid_{job_id}",
+                        "sequence_id": seq_id,
                         "title": final_status.get("title") or job_id,
                         "source": "video_upload",
                         "defending_team": defending_team,

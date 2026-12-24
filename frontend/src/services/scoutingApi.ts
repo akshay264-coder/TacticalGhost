@@ -8,7 +8,9 @@ import {
   ShortlistDossierExport
 } from '../types/scouting';
 
-const BASE_URL = '/api/scouting';
+import { apiUrl } from './apiBase';
+
+const BASE_URL = apiUrl('/api/scouting');
 
 export async function fetchScoutedPlayers(team?: string, role?: string, minQuality?: number): Promise<PlayerScoutingProfile[]> {
   const params = new URLSearchParams();

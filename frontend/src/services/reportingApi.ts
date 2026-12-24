@@ -11,7 +11,9 @@ import {
   StandardTacticalReport
 } from '../types/reporting';
 
-const API_BASE = '/api/reports';
+import { apiUrl } from './apiBase';
+
+const API_BASE = apiUrl('/api/reports');
 
 export async function fetchReportingStatus(): Promise<any> {
   const res = await fetch(`${API_BASE}/status`);

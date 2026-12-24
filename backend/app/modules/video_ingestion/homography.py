@@ -30,6 +30,18 @@ class PitchHomographyCalibrator:
         self.is_fallback: bool = False
         self.reprojection_error_m: Optional[float] = None
         self.calibrated_region: str = "full_pitch"
+        self.calibration_warning: Optional[str] = None
+
+    @staticmethod
+    def _narrow_aspect_warning(width: int, height: int) -> Optional[str]:
+        w = float(max(width, 1))
+        h = float(max(height, 1))
+        if h > w or (w / h) < 1.25:
+            return (
+                "Portrait/narrow aspect video detected — use wide-angle 16:9 broadcast clips "
+                "or manual 4-point pitch corners for accurate distances"
+            )
+        return None
 
     def fit(
         self,
@@ -93,8 +105,10 @@ class PitchHomographyCalibrator:
         result = self.fit(src)
         self.is_fallback = True
         self.calibrated_region = "full_pitch"
+        self.calibration_warning = self._narrow_aspect_warning(width, height)
         result["is_fallback"] = True
         result["calibrated_region"] = "full_pitch"
+        result["calibration_warning"] = self.calibration_warning
         return result
 
     def fit_defending_half_trapezoid(
@@ -135,8 +149,10 @@ class PitchHomographyCalibrator:
         result = self.fit(src, pitch_points=dst)
         self.is_fallback = True
         self.calibrated_region = region
+        self.calibration_warning = self._narrow_aspect_warning(width, height)
         result["is_fallback"] = True
         result["calibrated_region"] = region
+        result["calibration_warning"] = self.calibration_warning
         return result
 
     def _compute_rmse(self, src: np.ndarray, dst: np.ndarray) -> float:
@@ -173,6 +189,7 @@ class PitchHomographyCalibrator:
             "image_points": self.image_points,
             "pitch_points": self.pitch_points,
             "calibrated_region": self.calibrated_region,
+            "calibration_warning": self.calibration_warning,
             "pitch_dimensions": {"length": self.pitch_length, "width": self.pitch_width},
         }
 

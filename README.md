@@ -3,15 +3,15 @@
 > **"See the game beyond the ball."**  
 > An evidence-driven spatiotemporal analytics platform transforming 25 Hz optical tracking data into actionable tactical intelligence, off-ball space quantification, pressing dynamics, counterfactual decision analysis, and publication-grade coaching dossiers.
 
-[![Python](https://img.shields.io/badge/Python-3.13+-blue.svg)](https://python.org)
+[![Python](https://img.shields.io/badge/Python-3.12+-blue.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com)
 [![React](https://img.shields.io/badge/React-18.3-61dafb.svg)](https://react.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178c6.svg)](https://typescriptlang.org)
 [![Vite](https://img.shields.io/badge/Vite-5.4-646cff.svg)](https://vitejs.dev)
 [![Tailwind CSS](https://img.shields.io/badge/TailwindCSS-3.4-38bdf8.svg)](https://tailwindcss.com)
-[![Tests](https://img.shields.io/badge/Tests-170%20Passed-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-178%20Backend%20%7C%205%20Vitest-brightgreen.svg)]()
 [![CI](https://img.shields.io/badge/CI-GitHub%20Actions-blue.svg)](.github/workflows/ci.yml)
-[![OpenCV](https://img.shields.io/badge/OpenCV-5.0+-red.svg)](https://opencv.org)
+[![OpenCV](https://img.shields.io/badge/OpenCV-4.10+-red.svg)](https://opencv.org)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
 
 ---
@@ -37,7 +37,7 @@ TacticalGhost/
 │   │   │   ├── routes_sequences.py    # Sequence listings & tracking data (25 Hz)
 │   │   │   ├── routes_analytics.py    # 5 Core Tactical Intelligence Modules
 │   │   │   ├── routes_comparison.py   # Multi-Sequence Comparison & Differential Engine
-│   │   │   ├── routes_pattern.py      # Commercial Pattern Intelligence & Briefings
+│   │   │   ├── routes_patterns.py     # Commercial Pattern Intelligence & Briefings
 │   │   │   ├── routes_opponent.py     # Multi-Match Opponent Analysis Engine
 │   │   │   ├── routes_scouting.py     # Player Scouting & 9 Tactical Archetypes
 │   │   │   ├── routes_coach.py        # Coach Decision Support System (12 Endpoints)
@@ -58,19 +58,19 @@ TacticalGhost/
 │   │   │   ├── goal_mistake_analyzer.py # Goal-Conceded Mistake & Counterfactual Ghost Fix Engine
 │   │   │   ├── analytics_db.py        # SQLite Cross-Goal Warehouse (CTEs + RANK() Window SQL)
 │   │   │   ├── video_ingestion/       # YOLOv8, HSV Turf Masking, Lab K-Means & Homography
-│   │   │   ├── pattern/               # Pattern detection, overload & transition analysis
+│   │   │   ├── patterns/              # Pattern detection, overload & transition analysis
 │   │   │   ├── multi_match/           # Cross-match DNA, evolution & squad profiles
 │   │   │   ├── scouting/              # Scouting metrics, radar plots & role taxonomy
 │   │   │   ├── coach/                 # Formation planner, scenario lab & adjustments
-│   │   │   ├── reporting/             # Automated Reporting Engine (HTML, PDF, JSON)
 │   │   │   └── video_intelligence/    # Phase 21 Video-to-Tracking & Calibration Subsystem
+│   │   └── reporting/                 # Automated Reporting Engine (HTML, PDF, JSON)
 │   ├── data/
 │   │   ├── metrica_sample/            # Official Metrica Sports Game 1 & Game 2 datasets
 │   │   ├── videos/                    # Uploaded match recordings (MP4, MOV, WebM)
 │   │   ├── video_jobs/                # Video tracking JSONs, calibration & insights
 │   │   └── reports/                   # Persistent storage for generated dossiers
 │   │   └── tactical_analytics.db      # Local SQLite cross-goal warehouse (gitignored)
-│   ├── tests/                         # 170 pytest unit and integration tests (0 warnings)
+│   ├── tests/                         # 178 pytest unit and integration tests (0 warnings)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
@@ -101,13 +101,13 @@ TacticalGhost/
 
 | Component | Technology | Role |
 | :--- | :--- | :--- |
-| **Backend API** | Python 3.13, FastAPI, Uvicorn | Spatiotemporal calculation, REST endpoints, JSON streaming |
+| **Backend API** | Python 3.12+, FastAPI, Uvicorn | Spatiotemporal calculation, REST endpoints, JSON streaming |
 | **Numerical Processing**| NumPy, SciPy, Pandas | Kinematics, convex hulls, Voronoi, Spearman surface integration |
 | **Pitch Control Engine**| Vectorized bivariate Gaussian integration | Continuous probability surface of ball arrival and territorial control |
 | **Frontend Framework** | React 18, TypeScript 5.6, Vite 5.4 | Real-time 25 Hz coordinate rendering, state management, SPA |
 | **Styling & UI System** | Tailwind CSS 3.4, Lucide Icons | Warm Cream (`#F5F0E6`) & Orange Accent (`#F28C28`) design system |
-| **Reporting System** | Jinja2, WeasyPrint, pure SVG | Deterministic HTML/PDF/JSON tactical dossier compilation |
-| **Quality Assurance** | Pytest, TypeScript Strict Mode, GitHub Actions CI | 170 backend tests (0 warnings), 0 TypeScript errors, code-split chunks |
+| **Reporting System** | Chrome Headless + ReportLab + pure SVG | Deterministic HTML/PDF/JSON tactical dossier compilation |
+| **Quality Assurance** | Pytest, Vitest, TypeScript Strict Mode, GitHub Actions CI | 178 backend tests (0 warnings), 5 Vitest smoke tests, 0 TS errors |
 
 ---
 
@@ -224,7 +224,7 @@ TacticalGhost unifies seven core analytical modules:
 │  - Exploit playbook │  - Tactical fit %   │  - In-game alerts          │
 ├─────────────────────┴─────────────────────┴────────────────────────────┤
 │ 7. Automated Professional Reporting System                             │
-│  - 7 Structured report types (Match, Post-Match, Opponent, Scouting)   │
+│  - 8 Structured report types (Match, Tactical, Opponent, Goal Dossier) │
 │  - Deterministic HTML, A4 Vector PDF, and JSON schemas                 │
 │  - 4-Tier Epistemic Evidence Grading System                            │
 └────────────────────────────────────────────────────────────────────────┘
@@ -318,9 +318,10 @@ TacticalGhost extends optical tracking analysis directly to short uploaded match
 
 TacticalGhost maintains an extensive, regression-free automated test suite:
 
-- **Backend Pytest Suite**: **170 / 170 tests passing, 0 warnings** (`.venv\Scripts\python.exe -m pytest backend/tests -q`).
+- **Backend Pytest Suite**: **178 / 178 tests passing, 0 warnings** (`.venv\Scripts\python.exe -m pytest backend/tests -q`).
+- **Frontend Vitest Suite**: **5 / 5 smoke tests passing** (`npm test --prefix frontend`).
 - **Frontend Production Build**: **0 TypeScript errors, 0 chunk warnings**, route-level code splitting via `React.lazy` (`npm run build --prefix frontend`).
-- **Continuous Integration**: Automated 2-job workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) running backend `pytest` and frontend production builds on `push` and `pull_request` to `main`.
+- **Continuous Integration**: Automated 2-job workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) installing CPU-only PyTorch before `requirements.txt` and running `pytest`, `vitest`, and production Vite builds on `push` and `pull_request` to `main`.
 - **Validation Rules**:
   - `Rule 7 & 9`: Defender closing velocity ($v > 2.5\text{ m/s}$) and time-to-contact ($TTC < 2.5\text{ s}$) required for pressing classification. Proximity alone is never counted.
   - `Rule 8`: Defensive line gaps evaluated contextually with ball carrier pressure and passing feasibility.
@@ -332,9 +333,9 @@ TacticalGhost maintains an extensive, regression-free automated test suite:
 ## 11. Getting Started & Installation
 
 ### Prerequisites
-- Python 3.13+
+- Python 3.12+
 - Node.js 18+ and npm
-- Google Chrome (optional, for headless report screenshot capture)
+- Google Chrome (optional, for high-fidelity headless PDF rendering; falls back automatically to ReportLab)
 
 ### Quick Start (Windows PowerShell)
 ```powershell
@@ -362,8 +363,8 @@ python -m venv .venv
 # Install dependencies
 pip install -r backend/requirements.txt
 
-# Run complete test suite (120 tests)
-pytest backend/tests -v
+# Run complete test suite (178 tests)
+pytest backend/tests -q
 
 # Start FastAPI server on port 8000
 python -m uvicorn app.main:app --app-dir backend --port 8000 --reload
@@ -380,10 +381,18 @@ npm install
 # Build for production
 npm run build
 
+# Run Vitest smoke tests
+npm test
+
 # Start Vite development server on port 3000
 npm run dev -- --port 3000 --host 127.0.0.1
 ```
 Open your browser at `http://127.0.0.1:3000` to launch the platform.
+
+### Deployment (Render + Vercel)
+
+- **Backend (Render):** Deploy using the repository blueprint [`render.yaml`](render.yaml) (`rootDir: backend`, CPU-only PyTorch wheel, `healthCheckPath: /api/health`, start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`). Set `ALLOWED_ORIGINS` to your deployed Vercel origin(s).
+- **Frontend (Vercel):** Set project root to `frontend/` (SPA rewrite configured in [`frontend/vercel.json`](frontend/vercel.json)) and configure `VITE_API_BASE_URL` to your Render backend URL. Leave `VITE_API_BASE_URL` blank locally so Vite proxies `/api` to `http://127.0.0.1:8000`. See [`backend/.env.example`](backend/.env.example) and [`frontend/.env.example`](frontend/.env.example).
 
 ---
 
@@ -391,19 +400,25 @@ Open your browser at `http://127.0.0.1:3000` to launch the platform.
 
 | Endpoint | Method | Description |
 | :--- | :---: | :--- |
+| `/api/health` | GET | Readiness check (`status`, `version`, `xg_model_ready`, `analytics_db_ready`, `metrica_data_available`) |
 | `/api/sequences` | GET | List available tracking sequences with tactical tags |
-| `/api/tracking/{sequence_id}` | GET | Stream 25 Hz coordinates, speeds, and events |
+| `/api/sequences/{sequence_id}/tracking` | GET | Stream 25 Hz coordinates, speeds, and events |
 | `/api/analytics/pitch-control` | POST | Compute continuous Spearman pitch control surface |
-| `/api/analytics/space-creation` | POST | Quantify off-ball runs, marker dragging, and vacated space |
-| `/api/analytics/defensive-vulnerability` | POST | Analyze line heights, compactness, and vulnerable gaps |
-| `/api/analytics/pressing` | POST | Detect closing vectors, cover shadows, and pressing intensity |
-| `/api/analytics/decisions` | POST | Evaluate counterfactual options and Tactical Expected Value |
-| `/api/patterns/summary` | GET | Commercial tactical patterns and coach briefing |
+| `/api/analytics/sequence/{sequence_id}/space-creation` | GET | Quantify off-ball runs, marker dragging, and vacated space |
+| `/api/analytics/sequence/{sequence_id}/defensive-vulnerability` | GET | Analyze line heights, compactness, and vulnerable gaps |
+| `/api/analytics/sequence/{sequence_id}/pressing` | GET | Detect closing vectors, cover shadows, and pressing intensity |
+| `/api/analytics/sequence/{sequence_id}/decisions` | GET | Evaluate counterfactual options and Tactical Expected Value |
+| `/api/analytics/sequence/{sequence_id}/goal-mistakes` | GET | Goal-conceded mistakes, Ghost Fixes, and calibrated xG timeline |
+| `/api/analytics/cross-goal/summary` | GET | SQLite CTE + window-function cross-goal mistake rankings |
+| `/api/analytics/cross-goal/model-validation` | GET | Calibrated xG held-out `ROC-AUC`, `Brier Score`, and weights |
+| `/api/patterns/match-summary` | GET | Commercial tactical patterns and coach briefing |
 | `/api/opponent/profile` | GET | Opponent tactical DNA and playing style indices |
 | `/api/scouting/players` | GET | Player scouting registry with 9 tactical role archetypes |
-| `/api/coach/strategy-matrix` | GET | Opponent exploitation strategy and countermeasures |
-| `/api/reporting/generate` | POST | Generate HTML, PDF, and JSON tactical dossiers |
-| `/api/reporting/catalog` | GET | Browse generated report archives with metadata |
+| `/api/coach/preparation` | POST | Match preparation gameplan, formation evaluation, and countermeasures |
+| `/api/reports/generate` | POST | Generate HTML, PDF, and JSON tactical dossiers (8 types) |
+| `/api/reports/history` | GET | Browse generated report archives with metadata |
+| `/api/video-uploads/upload` | POST | Upload match clip for Video Mistake Lab (YOLOv8 + Lab clustering) |
+| `/api/video-uploads/demo-clip` | POST | Load built-in 10s synthetic broadcast demo clip |
 | `/api/video-intelligence/upload` | POST | Upload match video (MP4/MOV/WebM) with format validation |
 | `/api/video-intelligence/jobs` | GET | List registered video intelligence processing jobs |
 | `/api/video-intelligence/jobs/{id}/process` | POST | Execute computer vision tracking & pitch calibration |

@@ -318,10 +318,17 @@ def analyze_video_upload_job(
 
 @router.delete("/jobs/{job_id}")
 def delete_video_upload_job(job_id: str):
-    """Deletes an uploaded video job and all of its stored artifacts."""
+    """Deletes an uploaded video job, its cached sequence entry, and matching SQLite rows."""
     deleted = default_video_store.delete_job(job_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Video job {job_id} not found")
+    seq_id = f"vid_{job_id}"
+    evict_sequence_cache(seq_id)
+    try:
+        from app.modules.analytics_db import default_analytics_db
+        default_analytics_db.delete_by_sequence(seq_id)
+    except Exception:
+        pass
     return {"deleted": True, "job_id": job_id}
 
 

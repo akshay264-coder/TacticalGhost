@@ -451,8 +451,39 @@ class GoalMistakeReportGenerator:
         except Exception:
             cross_goal_md = "Cross-goal SQLite warehouse query could not be completed for this export."
 
+        goal_finish = analysis.get("goal_finish") or {}
+        moment_chances = analysis.get("moment_chances") or {}
+        gf_model_type = str(goal_finish.get("model_type") or "")
+        mc_model_type = str(moment_chances.get("model_type") or "")
+        meta_block = analysis.get("model_meta") or goal_finish.get("model_meta") or moment_chances.get("model_meta") or {}
+        resolved_model_type = gf_model_type or mc_model_type or str(meta_block.get("model_type") or "geometric_threat_heuristic")
+        is_cal_prob = bool(
+            goal_finish.get("is_calibrated_probability")
+            or moment_chances.get("is_calibrated_probability")
+            or meta_block.get("is_calibrated_probability")
+        )
+        if resolved_model_type == "calibrated_logistic_xg" and is_cal_prob:
+            roc_auc = meta_block.get("roc_auc")
+            brier = meta_block.get("brier_score")
+            metrics_bits = []
+            if roc_auc is not None:
+                metrics_bits.append(f"ROC-AUC {_finite(roc_auc):.3f}")
+            if brier is not None:
+                metrics_bits.append(f"Brier Score {_finite(brier):.3f}")
+            metrics_suffix = f" ({', '.join(metrics_bits)})" if metrics_bits else ""
+            xg_limitation = (
+                f"Goal Chance % is produced by a calibrated scikit-learn logistic regression model "
+                f"(calibrated_logistic_xg){metrics_suffix} trained on Metrica Sports open-data shot events "
+                f"combined with physics-calibrated geometric priors — NOT proprietary multi-season event feeds."
+            )
+        else:
+            xg_limitation = (
+                "Goal Chance % uses a deterministic geometric threat heuristic (open angle, distance, blockers, "
+                "and pitch control), NOT a calibrated historical Expected Goals (xG) model."
+            )
+
         limitations = [
-            "Goal Chance % is a deterministic geometric threat heuristic (open angle, distance, blockers, and control), NOT a calibrated historical Expected Goals (xG) model.",
+            xg_limitation,
             (
                 "Player labels reflect deterministic spatial tactical roles inferred from median pitch positions rather than real-world player names."
                 if use_roles

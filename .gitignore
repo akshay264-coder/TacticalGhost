@@ -1,4 +1,4 @@
-# Byte-compiled / optimized / DLL files
+﻿# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
 *$py.class
@@ -223,8 +223,9 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Temporary report builds
+# Temporary report builds & model weights
 *.tmp.html
+*.pt
 backend/data/reports/*
 !backend/data/reports/.gitkeep
 
@@ -235,31 +236,3 @@ backend/data/video_jobs/*
 !backend/data/video_jobs/.gitkeep
 backend/data/video_uploads/
 backend/data/*.db
-
-
-
-
-*.pt
-backend/data/reports/*.pdf
-backend/data/reports/*.html
-backend/data/reports/*.json
-
-*.pt
-backend/data/reports/*.pdf
-backend/data/reports/*.html
-backend/data/reports/*.json
-
-*.pt
-backend/data/reports/*.pdf
-backend/data/reports/*.html
-backend/data/reports/*.json
-
-*.pt
-backend/data/reports/*.pdf
-backend/data/reports/*.html
-backend/data/reports/*.json
-
-*.pt
-backend/data/reports/*.pdf
-backend/data/reports/*.html
-backend/data/reports/*.json

@@ -7,7 +7,9 @@ import {
   YoloModelOption,
 } from '../types/videoUploads';
 
-const BASE_URL = '/api/video-uploads';
+import { apiUrl } from './apiBase';
+
+const BASE_URL = apiUrl('/api/video-uploads');
 
 export function getVideoPreviewUrl(jobId: string): string {
   return `${BASE_URL}/jobs/${encodeURIComponent(jobId)}/preview`;

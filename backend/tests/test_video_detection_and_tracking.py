@@ -251,7 +251,7 @@ def test_video_intelligence_api_endpoints():
     
     # 1. Health check includes video intelligence
     res_health = health_check()
-    assert res_health["status"] == "healthy"
+    assert res_health["status"] == "ok"
     assert "Video-to-Tracking Intelligence Engine" in res_health["modules"]
 
     # 2. List jobs
