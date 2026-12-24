@@ -41,6 +41,7 @@ import { fetchGoalMistakes, fetchSequenceTracking } from '../../services/api';
 import { generateTacticalReport, getReportPdfUrl } from '../../services/reportingApi';
 import { TacticalPitch } from '../pitch/TacticalPitch';
 import { GoalMistakesPanel, formatMatchTime } from '../modules/GoalMistakesPanel';
+import { ActionToast, ToastNotice } from '../common/ActionToast';
 
 interface VideoMistakeLabProps {
   onOpenInMatchIntelligence: (sequenceId: string) => void;
@@ -176,6 +177,10 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
   const [yoloModel, setYoloModel] = useState<YoloModelOption>('yolov8n.pt');
   const [playbackRate, setPlaybackRate] = useState<0.25 | 0.5 | 1>(1);
   const [pendingDeleteJobId, setPendingDeleteJobId] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastNotice | null>(null);
+  const showToast = useCallback((kind: 'success' | 'error', message: string) => {
+    setToast({ id: Date.now() + Math.random(), kind, message });
+  }, []);
 
   useEffect(() => {
     if (!yoloEnabled) {
@@ -486,8 +491,11 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
         setMistakesAnalysis(null);
         setActiveMistake(null);
       }
+      showToast('success', 'Clip removed from library and Cross-Goal ledger');
     } catch (err) {
-      setGlobalError(err instanceof Error ? err.message : 'Failed to delete job.');
+      const msg = err instanceof Error ? err.message : 'Failed to delete job.';
+      setGlobalError(msg);
+      showToast('error', msg);
     }
   };
 
@@ -758,6 +766,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
       link.click();
       document.body.removeChild(link);
       setExportDone(true);
+      showToast('success', 'PDF dossier downloaded');
       if (exportTimerRef.current !== null) {
         window.clearTimeout(exportTimerRef.current);
       }
@@ -766,7 +775,9 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
         exportTimerRef.current = null;
       }, 3000);
     } catch (err) {
-      setGlobalError(err instanceof Error ? err.message : 'Failed to export PDF dossier.');
+      const msg = err instanceof Error ? err.message : 'Failed to export PDF dossier.';
+      setGlobalError(msg);
+      showToast('error', msg);
     } finally {
       setExportingPdf(false);
     }
@@ -944,7 +955,8 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
   }, [analyzedWindow, trackingFrames.length, videoTimeS]);
 
   return (
-    <div className="space-y-5 text-[#171717]">
+    <div className="space-y-5 text-[#171717] min-w-0">
+      <ActionToast toast={toast} onDismiss={() => setToast(null)} />
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-[#E5E0D8] rounded-2xl p-4 sm:p-5 shadow-sm">
         <div className="flex items-center space-x-3">
@@ -1009,14 +1021,42 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                             {job.status.toUpperCase()} {job.video_meta ? `• ${job.video_meta.duration_s}s` : ''}
                           </div>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteJob(job.job_id)}
-                          className="p-1 rounded hover:bg-red-50 text-[#525252] hover:text-red-600"
-                          title="Delete clip"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {pendingDeleteJobId === job.job_id ? (
+                          <div
+                            className="inline-flex items-center gap-1 shrink-0"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPendingDeleteJobId(null);
+                                handleDeleteJob(job.job_id);
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold"
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteJobId(null)}
+                              className="px-1.5 py-0.5 rounded bg-white border border-[#E5E0D8] text-[10px] font-bold text-[#525252]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPendingDeleteJobId(job.job_id);
+                            }}
+                            className="p-1 rounded hover:bg-red-50 text-[#525252] hover:text-red-600 shrink-0"
+                            title="Delete clip"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -1849,7 +1889,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                         <span>Set Goal</span>
                       </button>
                     </div>
-                    <div className="flex items-center justify-between text-[10px] font-mono text-[#525252] px-0.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono text-[#525252] px-0.5">
                       <span>Window: <strong className="text-[#171717]">{formatMatchTime(clipStartS)} → {formatMatchTime(clipEndS)}</strong> ({Math.max(0, clipEndS - clipStartS).toFixed(1)}s)</span>
                       <span>Goal: <strong className="text-[#171717]">{goalTimestampS !== null ? formatMatchTime(goalTimestampS) : 'Auto'}</strong></span>
                     </div>
@@ -2179,8 +2219,8 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                       >
                         +1f
                       </button>
-                      <span className="hidden sm:inline text-[9px] text-[#8C857A] ml-1">
-                        Space • ←/→ • 1–4
+                      <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-[#FAF7F2] border border-[#E5E0D8] text-[9px] text-[#525252] font-medium ml-1 whitespace-nowrap">
+                        Space: Play/Pause · ←/→: ±1f · 1–4: Chapters
                       </span>
                     </div>
                   </div>
@@ -2203,7 +2243,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                               key={`pin-${ch.step}`}
                               type="button"
                               onClick={() => handleSelectChapter(ch.step, ch.frame, ch.time_s, linkedMistake)}
-                              className={`flex-1 min-w-[115px] inline-flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition ${
+                              className={`flex-1 min-w-[100px] sm:min-w-[115px] inline-flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition ${
                                 isActive
                                   ? 'bg-[#171717] text-[#F5F0E6] border-[#F28C28] shadow-sm'
                                   : 'bg-[#FAF7F2] hover:bg-[#FEF3E8] text-[#171717] border-[#E5E0D8] hover:border-[#F28C28]'

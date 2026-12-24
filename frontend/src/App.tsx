@@ -463,7 +463,7 @@ export default function App() {
   const currentDecisionEval = decisionsData.find(d => Math.abs(d.decision_frame - (currentFrame?.frame || 0)) <= 3) || decisionsData[0] || null;
 
   return (
-    <div className="min-h-screen bg-[#F5F0E6] text-[#171717] flex flex-col font-sans">
+    <div className="min-h-screen bg-[#F5F0E6] text-[#171717] flex flex-col font-sans overflow-x-hidden">
       {/* Top Header */}
       <header className="bg-white/95 border-b border-[#E5E0D8] px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 sticky top-0 z-40 backdrop-blur shadow-sm">
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0 flex-1">
@@ -681,7 +681,7 @@ export default function App() {
       )}
 
       {/* Main Content Workspace */}
-      <main className="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto relative">
+      <main className="flex-1 p-3 sm:p-4 lg:p-6 max-w-[1600px] w-full min-w-0 mx-auto relative">
         <ErrorBoundary key={appMode} onReset={() => setAppMode('dashboard')}>
         <Suspense
           fallback={

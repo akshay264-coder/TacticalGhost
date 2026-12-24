@@ -9,7 +9,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178c6.svg)](https://typescriptlang.org)
 [![Vite](https://img.shields.io/badge/Vite-5.4-646cff.svg)](https://vitejs.dev)
 [![Tailwind CSS](https://img.shields.io/badge/TailwindCSS-3.4-38bdf8.svg)](https://tailwindcss.com)
-[![Tests](https://img.shields.io/badge/Tests-178%20Backend%20%7C%205%20Vitest-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-188%20Backend%20%7C%209%20Vitest-brightgreen.svg)]()
 [![CI](https://img.shields.io/badge/CI-GitHub%20Actions-blue.svg)](.github/workflows/ci.yml)
 [![OpenCV](https://img.shields.io/badge/OpenCV-4.10+-red.svg)](https://opencv.org)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
@@ -70,7 +70,7 @@ TacticalGhost/
 │   │   ├── video_jobs/                # Video tracking JSONs, calibration & insights
 │   │   └── reports/                   # Persistent storage for generated dossiers
 │   │   └── tactical_analytics.db      # Local SQLite cross-goal warehouse (gitignored)
-│   ├── tests/                         # 178 pytest unit and integration tests (0 warnings)
+│   ├── tests/                         # 188 pytest unit and integration tests (0 warnings)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
@@ -107,7 +107,7 @@ TacticalGhost/
 | **Frontend Framework** | React 18, TypeScript 5.6, Vite 5.4 | Real-time 25 Hz coordinate rendering, state management, SPA |
 | **Styling & UI System** | Tailwind CSS 3.4, Lucide Icons | Warm Cream (`#F5F0E6`) & Orange Accent (`#F28C28`) design system |
 | **Reporting System** | Chrome Headless + ReportLab + pure SVG | Deterministic HTML/PDF/JSON tactical dossier compilation |
-| **Quality Assurance** | Pytest, Vitest, TypeScript Strict Mode, GitHub Actions CI | 178 backend tests (0 warnings), 5 Vitest smoke tests, 0 TS errors |
+| **Quality Assurance** | Pytest, Vitest, TypeScript Strict Mode, GitHub Actions CI | 188 backend tests (0 warnings), 9 Vitest tests, 0 TS errors |
 
 ---
 
@@ -318,8 +318,8 @@ TacticalGhost extends optical tracking analysis directly to short uploaded match
 
 TacticalGhost maintains an extensive, regression-free automated test suite:
 
-- **Backend Pytest Suite**: **178 / 178 tests passing, 0 warnings** (`.venv\Scripts\python.exe -m pytest backend/tests -q`).
-- **Frontend Vitest Suite**: **5 / 5 smoke tests passing** (`npm test --prefix frontend`).
+- **Backend Pytest Suite**: **188 / 188 tests passing, 0 warnings** (`.venv\Scripts\python.exe -m pytest backend/tests -q`).
+- **Frontend Vitest Suite**: **9 / 9 tests passing** (`npm test --prefix frontend`).
 - **Frontend Production Build**: **0 TypeScript errors, 0 chunk warnings**, route-level code splitting via `React.lazy` (`npm run build --prefix frontend`).
 - **Continuous Integration**: Automated 2-job workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) installing CPU-only PyTorch before `requirements.txt` and running `pytest`, `vitest`, and production Vite builds on `push` and `pull_request` to `main`.
 - **Validation Rules**:
@@ -363,7 +363,7 @@ python -m venv .venv
 # Install dependencies
 pip install -r backend/requirements.txt
 
-# Run complete test suite (178 tests)
+# Run complete test suite (188 tests)
 pytest backend/tests -q
 
 # Start FastAPI server on port 8000

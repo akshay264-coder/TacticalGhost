@@ -25,6 +25,7 @@ import {
   getCrossGoalCsvExportUrl,
   syncCrossGoalClips,
 } from '../../services/crossGoalApi';
+import { ActionToast, ToastNotice } from '../common/ActionToast';
 
 interface CrossGoalAnalyticsProps {
   onOpenSequence: (sequenceId: string, sourceType: 'metrica' | 'video') => void;
@@ -52,6 +53,10 @@ export const CrossGoalAnalytics: React.FC<CrossGoalAnalyticsProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [csvFeedback, setCsvFeedback] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastNotice | null>(null);
+  const showToast = useCallback((kind: 'success' | 'error', message: string) => {
+    setToast({ id: Date.now() + Math.random(), kind, message });
+  }, []);
   const [validationOpen, setValidationOpen] = useState<boolean>(false);
   const [validationReport, setValidationReport] = useState<XgModelValidationReport | null>(null);
   const [validationLoading, setValidationLoading] = useState<boolean>(false);
@@ -95,10 +100,14 @@ export const CrossGoalAnalytics: React.FC<CrossGoalAnalyticsProps> = ({
     setSyncMessage(null);
     try {
       const res = await syncCrossGoalClips();
-      setSyncMessage(`Synced ${res.synced_count} clip${res.synced_count === 1 ? '' : 's'}`);
+      const msg = `Synced ${res.synced_count} clip${res.synced_count === 1 ? '' : 's'}`;
+      setSyncMessage(msg);
+      showToast('success', msg);
       await loadSummary();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sync failed.');
+      const msg = err instanceof Error ? err.message : 'Sync failed.';
+      setError(msg);
+      showToast('error', msg);
     } finally {
       setSyncing(false);
     }
@@ -187,15 +196,18 @@ export const CrossGoalAnalytics: React.FC<CrossGoalAnalyticsProps> = ({
             download="tacticalghost_goal_mistakes.csv"
             onClick={() => {
               setCsvFeedback('CSV Downloaded');
+              showToast('success', 'CSV exported');
               window.setTimeout(() => setCsvFeedback(null), 3000);
             }}
-            className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-[#F28C28] hover:bg-[#E07B18] text-white text-xs font-bold shadow-sm transition"
+            className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-[#F28C28] hover:bg-[#E07B18] text-white text-xs font-bold shadow-sm transition whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
             <span>{csvFeedback || 'Export CSV'}</span>
           </a>
         </div>
       </div>
+
+      <ActionToast toast={toast} onDismiss={() => setToast(null)} />
 
       {/* Feedback banners */}
       {syncMessage && (
@@ -395,10 +407,10 @@ export const CrossGoalAnalytics: React.FC<CrossGoalAnalyticsProps> = ({
                   <tbody className="divide-y divide-[#E5E0D8]">
                     {summary.goals_ledger.map((row: GoalLedgerRow) => (
                       <tr key={row.analysis_key} className="hover:bg-[#FAF7F2] transition">
-                        <td className="py-2.5 pr-3 font-bold text-[#171717] max-w-[210px] truncate" title={row.title}>
+                        <td className="py-2.5 pr-3 font-bold text-[#171717] max-w-[260px] truncate" title={row.title}>
                           {row.title}
                         </td>
-                        <td className="py-2.5 pr-3">
+                        <td className="py-2.5 pr-3 whitespace-nowrap">
                           <span
                             className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
                               row.source_type === 'video'
@@ -409,10 +421,10 @@ export const CrossGoalAnalytics: React.FC<CrossGoalAnalyticsProps> = ({
                             {row.source_type}
                           </span>
                         </td>
-                        <td className="py-2.5 pr-3 font-semibold text-[#171717]">
+                        <td className="py-2.5 pr-3 font-semibold text-[#171717] whitespace-nowrap">
                           {row.defending_team}
                         </td>
-                        <td className="py-2.5 pr-3 font-mono text-[#171717]">
+                        <td className="py-2.5 pr-3 font-mono text-[#171717] whitespace-nowrap">
                           {row.goal_timestamp_label || '—'}
                         </td>
                         <td className="py-2.5 pr-3 font-mono text-[#525252] whitespace-nowrap">
@@ -422,7 +434,7 @@ export const CrossGoalAnalytics: React.FC<CrossGoalAnalyticsProps> = ({
                             {row.shot_chance_pct !== null ? `${row.shot_chance_pct.toFixed(0)}%` : '—'}
                           </strong>
                         </td>
-                        <td className="py-2.5 pr-3 font-mono font-bold text-[#C8640C]">
+                        <td className="py-2.5 pr-3 font-mono font-bold text-[#C8640C] whitespace-nowrap">
                           -{row.max_ghost_reduction_pct.toFixed(1)}%
                         </td>
                         <td className="py-2.5 pr-3 text-[#3F3F46] max-w-[260px] truncate" title={row.headline || ''}>

@@ -399,7 +399,7 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
                         onJumpToFrame(ch.frame, ch.time_s);
                       }
                     }}
-                    className={`group text-left p-4 rounded-2xl border transition flex flex-col justify-between gap-2.5 ${
+                    className={`group text-left p-4 rounded-2xl border transition flex flex-col justify-between gap-2.5 min-w-0 ${
                       isSelected
                         ? 'bg-[#FEF3E8] border-[#F28C28] ring-2 ring-[#F28C28]/40 shadow-sm'
                         : 'bg-white border-[#E5E0D8] hover:border-[#F28C28]/70 hover:bg-[#FAF7F2]'
