@@ -4,6 +4,7 @@ TacticalGhost — Main FastAPI Application Entrypoint.
 """
 
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -19,13 +20,29 @@ from app.api.routes_video import router as video_router
 from app.api.routes_video_ingestion import router as video_ingestion_router
 from app.api.routes_cross_goal import router as cross_goal_router
 
+def is_yolo_enabled() -> bool:
+    """Returns False when TG_DISABLE_YOLO is set to '1' or 'true' (low-RAM cloud hosts)."""
+    return os.getenv("TG_DISABLE_YOLO", "0").strip().lower() not in ("1", "true", "yes")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        from app.modules.video_ingestion.video_store import default_video_store
+        default_video_store.recover_interrupted_jobs()
+    except Exception:
+        pass
+    yield
+
+
 app = FastAPI(
     title="TacticalGhost API",
     description="Football tactical intelligence platform analyzing off-ball movement, space creation, pressing, and counterfactual decisions.",
-    version="1.0.0",
+    version="2.0.0",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
-    openapi_url="/api/openapi.json"
+    openapi_url="/api/openapi.json",
+    lifespan=lifespan,
 )
 
 # Env-driven CORS origins (defaults to local Vite / preview ports)
@@ -92,6 +109,7 @@ def health_check():
         "xg_model_ready": xg_ready,
         "analytics_db_ready": db_ready,
         "metrica_data_available": metrica_ready,
+        "yolo_enabled": is_yolo_enabled(),
         "modules": [
             "Space Creation Intelligence",
             "Defensive Vulnerability Detection",

@@ -57,12 +57,10 @@ const CoachDecisionCentre = lazy(() =>
 const ReportingCentre = lazy(() =>
   import('./components/reporting/ReportingCentre').then((m) => ({ default: m.ReportingCentre }))
 );
-const VideoIntelligenceCentre = lazy(() =>
-  import('./components/video/VideoIntelligenceCentre').then((m) => ({ default: m.VideoIntelligenceCentre }))
-);
 const VideoMistakeLab = lazy(() =>
   import('./components/video/VideoMistakeLab').then((m) => ({ default: m.VideoMistakeLab }))
 );
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 const CrossGoalAnalytics = lazy(() =>
   import('./components/analytics/CrossGoalAnalytics').then((m) => ({ default: m.CrossGoalAnalytics }))
 );
@@ -114,11 +112,10 @@ const defaultLayerConfig: VisualizationLayersConfig = {
 };
 
 export default function App() {
-  // Navigation mode: 'dashboard' vs 'video' vs 'video-lab' vs 'cross-goal' vs 'single' pitch vs 'comparison' vs 'patterns' vs 'opponent' vs 'scouting' vs 'coach' vs 'reports'
-  const [appMode, setAppMode] = useState<'dashboard' | 'video' | 'video-lab' | 'cross-goal' | 'single' | 'comparison' | 'patterns' | 'opponent' | 'scouting' | 'coach' | 'reports'>(() => {
+  // Navigation mode: 'dashboard' vs 'video-lab' vs 'cross-goal' vs 'single' pitch vs 'comparison' vs 'patterns' vs 'opponent' vs 'scouting' vs 'coach' vs 'reports'
+  const [appMode, setAppMode] = useState<'dashboard' | 'video-lab' | 'cross-goal' | 'single' | 'comparison' | 'patterns' | 'opponent' | 'scouting' | 'coach' | 'reports'>(() => {
     if (window.location.search.includes('mode=cross-goal') || window.location.search.includes('mode=analytics')) return 'cross-goal';
-    if (window.location.search.includes('mode=video-lab') || window.location.search.includes('mode=lab')) return 'video-lab';
-    if (window.location.search.includes('mode=video') || window.location.search.includes('mode=video-analysis')) return 'video';
+    if (window.location.search.includes('mode=video') || window.location.search.includes('mode=lab')) return 'video-lab';
     if (window.location.search.includes('mode=reports') || window.location.search.includes('mode=reporting')) return 'reports';
     if (window.location.search.includes('mode=coach')) return 'coach';
     if (window.location.search.includes('mode=scouting')) return 'scouting';
@@ -168,11 +165,16 @@ export default function App() {
   const [backendOffline, setBackendOffline] = useState<boolean>(false);
   const [offlineDismissed, setOfflineDismissed] = useState<boolean>(false);
   const [analyticsVersion, setAnalyticsVersion] = useState<number>(0);
+  const [yoloEnabled, setYoloEnabled] = useState<boolean>(true);
 
   const checkBackendHealth = useCallback(async () => {
     try {
       const res = await fetch(apiUrl('/api/health'));
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json().catch(() => null);
+      if (data && typeof data.yolo_enabled === 'boolean') {
+        setYoloEnabled(data.yolo_enabled);
+      }
       setBackendOffline(false);
     } catch {
       setBackendOffline(true);
@@ -680,6 +682,7 @@ export default function App() {
 
       {/* Main Content Workspace */}
       <main className="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto relative">
+        <ErrorBoundary key={appMode} onReset={() => setAppMode('dashboard')}>
         <Suspense
           fallback={
             <div className="bg-white border border-[#E5E0D8] rounded-2xl p-10 flex flex-col items-center justify-center space-y-3 shadow-sm min-h-[320px]">
@@ -694,14 +697,6 @@ export default function App() {
         >
         {appMode === 'dashboard' ? (
           <MainDashboard onNavigate={setAppMode} sequencesCount={sequences.length} />
-        ) : appMode === 'video' ? (
-          <VideoIntelligenceCentre
-            onJumpToPitch={(videoFrames) => {
-              setTrackingFrames(videoFrames);
-              setCurrentFrameIndex(0);
-              setAppMode('single');
-            }}
-          />
         ) : appMode === 'cross-goal' ? (
           <CrossGoalAnalytics
             analyticsVersion={analyticsVersion}
@@ -726,6 +721,7 @@ export default function App() {
           />
         ) : appMode === 'video-lab' ? (
           <VideoMistakeLab
+            yoloEnabled={yoloEnabled}
             onAnalyticsMutated={() => setAnalyticsVersion((v) => v + 1)}
             onOpenInMatchIntelligence={async (sequenceId) => {
               try {
@@ -1005,6 +1001,7 @@ export default function App() {
           </div>
         )}
         </Suspense>
+        </ErrorBoundary>
       </main>
     </div>
   );

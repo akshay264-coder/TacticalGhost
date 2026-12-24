@@ -5,6 +5,7 @@ preview, history, and downloads in HTML, PDF, and JSON formats.
 """
 
 import os
+import re
 from typing import Dict, List, Optional, Any
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
@@ -22,7 +23,14 @@ from app.reporting.report_validation import ReportValidationError
 
 
 router = APIRouter(prefix="/reports", tags=["Reporting Engine"])
+_SAFE_REPORT_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 _reporting_engine = TacticalReportingEngine()
+
+
+def _validate_report_id(report_id: str) -> str:
+    if not _SAFE_REPORT_ID_RE.match(report_id or ""):
+        raise HTTPException(status_code=400, detail="Invalid report_id format.")
+    return report_id
 
 
 @router.get("/status")
@@ -202,6 +210,7 @@ def get_report_by_id(report_id: str) -> StandardTacticalReport:
     """
     Retrieves the complete structured report data model.
     """
+    _validate_report_id(report_id)
     report = _reporting_engine.registry.get_report(report_id)
     if not report:
         raise HTTPException(status_code=404, detail=f"Report not found: {report_id}")
@@ -213,6 +222,7 @@ def get_report_html(report_id: str) -> HTMLResponse:
     """
     Serves the standalone HTML report for browser viewing or printing.
     """
+    _validate_report_id(report_id)
     html_path = _reporting_engine.registry.get_report_html_path(report_id)
     if html_path:
         with open(html_path, "r", encoding="utf-8") as f:
@@ -233,6 +243,7 @@ def get_report_pdf(report_id: str):
     """
     Downloads the A4 PDF dossier.
     """
+    _validate_report_id(report_id)
     pdf_path = _reporting_engine.registry.get_report_pdf_path(report_id)
     if pdf_path:
         return FileResponse(
@@ -263,6 +274,7 @@ def get_report_json(report_id: str) -> JSONResponse:
     """
     Downloads the structured report JSON.
     """
+    _validate_report_id(report_id)
     report = _reporting_engine.registry.get_report(report_id)
     if not report:
         raise HTTPException(status_code=404, detail=f"Report not found: {report_id}")
@@ -274,6 +286,7 @@ def delete_report(report_id: str) -> Dict[str, Any]:
     """
     Removes a report and its artifacts from storage.
     """
+    _validate_report_id(report_id)
     deleted = _reporting_engine.registry.delete_report(report_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Report not found: {report_id}")

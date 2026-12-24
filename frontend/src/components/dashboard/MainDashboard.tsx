@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 
 interface MainDashboardProps {
-  onNavigate: (mode: 'dashboard' | 'video' | 'video-lab' | 'cross-goal' | 'single' | 'comparison' | 'patterns' | 'opponent' | 'scouting' | 'coach' | 'reports') => void;
+  onNavigate: (mode: 'dashboard' | 'video-lab' | 'cross-goal' | 'single' | 'comparison' | 'patterns' | 'opponent' | 'scouting' | 'coach' | 'reports') => void;
   sequencesCount?: number;
 }
 

@@ -14,3 +14,5 @@ services:
         value: "3.12.7"
       - key: ALLOWED_ORIGINS
         sync: false
+      - key: TG_DISABLE_YOLO
+        value: "1"

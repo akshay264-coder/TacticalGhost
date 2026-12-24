@@ -5,11 +5,14 @@ Mounted at `/api/video-uploads`.
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import cv2
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -29,7 +32,23 @@ from app.modules.video_ingestion.video_store import default_video_store
 router = APIRouter(prefix="/video-uploads", tags=["Video Upload & Tracking"])
 
 ALLOWED_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
+MAX_UPLOAD_BYTES = 200 * 1024 * 1024  # 200 MB streaming cap
+_SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 pipeline = VideoTrackerPipeline(store=default_video_store)
+
+
+def _validate_job_id_param(job_id: str) -> str:
+    if not _SAFE_ID_RE.match(job_id or ""):
+        raise HTTPException(status_code=400, detail="Invalid job_id format.")
+    return job_id
+
+
+def _is_yolo_enabled() -> bool:
+    return os.getenv("TG_DISABLE_YOLO", "0").strip().lower() not in ("1", "true", "yes")
+
+
+def _effective_use_yolo(requested: bool) -> bool:
+    return bool(requested) and _is_yolo_enabled()
 
 
 class CalibrationPointsPayload(BaseModel):
@@ -97,13 +116,36 @@ def upload_video_clip(
     preview_path = default_video_store.preview_path(job_id)
 
     try:
+        # Stream upload in 1 MB chunks and enforce 200 MB cap
+        bytes_written = 0
         with open(source_path, "wb") as out_fh:
-            shutil.copyfileobj(file.file, out_fh)
+            while True:
+                chunk = file.file.read(1024 * 1024)
+                if not chunk:
+                    break
+                bytes_written += len(chunk)
+                if bytes_written > MAX_UPLOAD_BYTES:
+                    raise OverflowError(
+                        f"Uploaded video exceeds maximum allowed size of {MAX_UPLOAD_BYTES // (1024 * 1024)} MB."
+                    )
+                out_fh.write(chunk)
 
+        # Verify OpenCV opens the file and decodes at least 1 valid frame before accepting
+        cap = cv2.VideoCapture(str(source_path))
+        try:
+            if not cap.isOpened():
+                raise ValueError("Uploaded file is not a readable video stream.")
+            ok, first_frame = cap.read()
+            if not ok or first_frame is None or first_frame.size == 0:
+                raise ValueError("Uploaded video contains no decodable frames.")
+        finally:
+            cap.release()
+
+        eff_yolo = _effective_use_yolo(use_yolo)
         video_meta, clusters, detector_backend = extract_video_metadata_and_preview(
             source_path=str(source_path),
             preview_path=str(preview_path),
-            use_yolo=use_yolo,
+            use_yolo=eff_yolo,
             yolo_model=safe_yolo_model,
         )
         updated = default_video_store.update_status(
@@ -116,12 +158,11 @@ def upload_video_clip(
             detector_backend=detector_backend,
         )
         return updated
+    except OverflowError as exc:
+        default_video_store.delete_job(job_id)
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except Exception as exc:
-        default_video_store.update_status(
-            job_id,
-            status="failed",
-            error=f"{type(exc).__name__}: {exc}",
-        )
+        default_video_store.delete_job(job_id)
         raise HTTPException(status_code=400, detail=f"Failed to process uploaded video: {exc}") from exc
 
 
@@ -134,6 +175,7 @@ def list_video_upload_jobs():
 @router.get("/jobs/{job_id}")
 def get_video_upload_job(job_id: str):
     """Returns status.json for a specific upload job."""
+    _validate_job_id_param(job_id)
     status = default_video_store.get_status(job_id)
     if not status:
         raise HTTPException(status_code=404, detail=f"Video job {job_id} not found")
@@ -143,6 +185,7 @@ def get_video_upload_job(job_id: str):
 @router.get("/jobs/{job_id}/preview")
 def get_video_preview_image(job_id: str):
     """Serves the extracted representative preview.jpg frame for team selection & calibration."""
+    _validate_job_id_param(job_id)
     path = default_video_store.preview_path(job_id)
     if not path.exists():
         raise HTTPException(status_code=404, detail=f"Preview image not found for job {job_id}")
@@ -152,6 +195,7 @@ def get_video_preview_image(job_id: str):
 @router.get("/jobs/{job_id}/source")
 def get_video_source_file(job_id: str):
     """Serves source.mp4 for synchronized video playback & overlay."""
+    _validate_job_id_param(job_id)
     path = default_video_store.source_path(job_id)
     if not path.exists():
         raise HTTPException(status_code=404, detail=f"Source video not found for job {job_id}")
@@ -165,6 +209,7 @@ def refresh_video_preview_window(job_id: str, req: PreviewWindowRequest):
     overwrites preview.jpg, re-runs detection + jersey colour clustering,
     and saves `clusters`, `detector_backend`, and `clip_window` to status.json.
     """
+    _validate_job_id_param(job_id)
     status = default_video_store.get_status(job_id)
     if not status:
         raise HTTPException(status_code=404, detail=f"Video job {job_id} not found")
@@ -174,13 +219,14 @@ def refresh_video_preview_window(job_id: str, req: PreviewWindowRequest):
 
     try:
         safe_yolo_model = validate_yolo_model(req.yolo_model)
+        eff_yolo = _effective_use_yolo(req.use_yolo)
         video_meta, clusters, detector_backend, clip_window = refresh_preview_window(
             source_path=str(source_path),
             preview_path=str(default_video_store.preview_path(job_id)),
             start_time_s=req.start_time_s,
             end_time_s=req.end_time_s,
             preview_time_s=req.preview_time_s,
-            use_yolo=req.use_yolo,
+            use_yolo=eff_yolo,
             yolo_model=safe_yolo_model,
         )
     except ValueError as exc:
@@ -204,6 +250,7 @@ def scan_video_defending_moments(job_id: str, req: ScanMomentsRequest):
     detection, and returns up to 6 ranked candidate defending/conceded moments
     specifically for the selected Home Team jersey Lab colour.
     """
+    _validate_job_id_param(job_id)
     status = default_video_store.get_status(job_id)
     if not status:
         raise HTTPException(status_code=404, detail=f"Video job {job_id} not found")
@@ -231,7 +278,7 @@ def scan_video_defending_moments(job_id: str, req: ScanMomentsRequest):
         home_cluster_id=req.home_cluster_id,
         sample_fps=0.5,
         max_moments=6,
-        use_yolo=req.use_yolo,
+        use_yolo=_effective_use_yolo(req.use_yolo),
         yolo_model=safe_yolo_model,
         return_meta=True,
     )
@@ -256,6 +303,7 @@ def analyze_video_upload_job(
     GoalConcededMistakeAnalyzer execution for an uploaded clip.
     Clears stale tracking/mistakes artifacts synchronously and returns a fresh `analysis_run_id`.
     """
+    _validate_job_id_param(job_id)
     status = default_video_store.get_status(job_id)
     if not status:
         raise HTTPException(status_code=404, detail=f"Video job {job_id} not found")
@@ -318,7 +366,7 @@ def analyze_video_upload_job(
         end_time_s=win_end,
         calibration_points=cal_dict,
         sample_fps=req.sample_fps,
-        use_yolo=req.use_yolo,
+        use_yolo=_effective_use_yolo(req.use_yolo),
         yolo_model=safe_yolo_model,
         analysis_run_id=analysis_run_id,
         home_lab_center=home_lab,
@@ -330,6 +378,7 @@ def analyze_video_upload_job(
 @router.delete("/jobs/{job_id}")
 def delete_video_upload_job(job_id: str):
     """Deletes an uploaded video job, its cached sequence entry, and matching SQLite rows."""
+    _validate_job_id_param(job_id)
     deleted = default_video_store.delete_job(job_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Video job {job_id} not found")

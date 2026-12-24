@@ -267,6 +267,32 @@ class VideoUploadStore:
                     except OSError:
                         pass
 
+    def recover_interrupted_jobs(self) -> int:
+        """
+        Marks any leftover in-flight jobs (`queued`, `processing`, `tracking`,
+        `projecting`, `analyzing_mistakes`) as `failed` after a server restart.
+        Returns count of recovered jobs.
+        """
+        interrupted_states = {"queued", "processing", "tracking", "projecting", "analyzing_mistakes"}
+        recovered = 0
+        if not self.base_dir.exists():
+            return 0
+        with self._lock:
+            for child in self.base_dir.iterdir():
+                if not child.is_dir():
+                    continue
+                status_file = child / "status.json"
+                current = _read_json(status_file)
+                if not current:
+                    continue
+                if str(current.get("status", "")) in interrupted_states:
+                    current["status"] = "failed"
+                    current["error"] = "Interrupted by server restart — click Reconfigure to retry"
+                    current["updated_at"] = _utc_now_iso()
+                    _atomic_write_json(status_file, current)
+                    recovered += 1
+        return recovered
+
     def list_jobs(self) -> List[Dict[str, Any]]:
         jobs: List[Dict[str, Any]] = []
         if not self.base_dir.exists():

@@ -45,6 +45,7 @@ import { GoalMistakesPanel, formatMatchTime } from '../modules/GoalMistakesPanel
 interface VideoMistakeLabProps {
   onOpenInMatchIntelligence: (sequenceId: string) => void;
   onAnalyticsMutated?: () => void;
+  yoloEnabled?: boolean;
 }
 
 const PROCESSING_STATUSES: VideoUploadStatus[] = [
@@ -158,6 +159,7 @@ function findNearestFrameIndex(frames: TrackingFrame[], timeS: number): number {
 export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
   onOpenInMatchIntelligence,
   onAnalyticsMutated,
+  yoloEnabled = true,
 }) => {
   // Saved jobs state
   const [jobs, setJobs] = useState<VideoUploadJob[]>([]);
@@ -170,8 +172,23 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
   const [uploading, setUploading] = useState<boolean>(false);
   const [loadingDemo, setLoadingDemo] = useState<boolean>(false);
   const [uploadTitle, setUploadTitle] = useState<string>('');
-  const [useYolo, setUseYolo] = useState<boolean>(true);
+  const [useYolo, setUseYolo] = useState<boolean>(yoloEnabled);
   const [yoloModel, setYoloModel] = useState<YoloModelOption>('yolov8n.pt');
+  const [playbackRate, setPlaybackRate] = useState<0.25 | 0.5 | 1>(1);
+  const [pendingDeleteJobId, setPendingDeleteJobId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!yoloEnabled) {
+      setUseYolo(false);
+    }
+  }, [yoloEnabled]);
+
+  useEffect(() => {
+    if (!pendingDeleteJobId) return;
+    const clear = () => setPendingDeleteJobId(null);
+    window.addEventListener('click', clear);
+    return () => window.removeEventListener('click', clear);
+  }, [pendingDeleteJobId]);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -755,6 +772,78 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     }
   };
 
+  const handleChangePlaybackRate = useCallback((rate: 0.25 | 0.5 | 1) => {
+    setPlaybackRate(rate);
+    if (mainVideoRef.current) {
+      mainVideoRef.current.playbackRate = rate;
+    }
+  }, []);
+
+  const handleStepFrame = useCallback((direction: -1 | 1) => {
+    const vid = mainVideoRef.current;
+    if (!vid) return;
+    vid.pause();
+    const fps = activeJob?.video_meta?.sampled_fps || activeJob?.video_meta?.fps || 25;
+    const stepS = fps > 0 ? 1 / fps : 0.04;
+    const maxDur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : (activeJob?.video_meta?.duration_s ?? 999);
+    const nextT = Math.max(0, Math.min(maxDur, vid.currentTime + direction * stepS));
+    try {
+      vid.currentTime = nextT;
+    } catch {
+      // Ignore seek errors before metadata loads
+    }
+    setVideoTimeS(nextT);
+    if (trackingFrames.length > 0) {
+      setCurrentFrameIndex(findNearestFrameIndex(trackingFrames, nextT));
+    }
+  }, [activeJob?.video_meta?.duration_s, activeJob?.video_meta?.fps, activeJob?.video_meta?.sampled_fps, trackingFrames]);
+
+  const handleSelectChapterRef = useRef<
+    ((step: number, frame: number, timeS: number, linked: GoalMistakeItem | null) => void) | null
+  >(null);
+
+  useEffect(() => {
+    const inSplitReady =
+      !!activeJob && activeJob.status === 'ready' && !forceConfigView && !analysisLoading;
+    if (!inSplitReady) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target as HTMLElement | null)?.isContentEditable) {
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        const vid = mainVideoRef.current;
+        if (!vid) return;
+        if (vid.paused) {
+          vid.play().catch(() => {});
+        } else {
+          vid.pause();
+        }
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handleStepFrame(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleStepFrame(1);
+      } else if (['1', '2', '3', '4'].includes(e.key)) {
+        const chapters = mistakesAnalysis?.simple_summary?.story_chapters || [];
+        const step = Number(e.key);
+        const ch = chapters.find((c) => c.step === step);
+        if (ch && handleSelectChapterRef.current) {
+          const linked = ch.highlight_mistake_type
+            ? mistakesAnalysis?.mistakes.find((m) => m.mistake_type === ch.highlight_mistake_type) ?? null
+            : null;
+          handleSelectChapterRef.current(ch.step, ch.frame, ch.time_s, linked);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeJob, forceConfigView, analysisLoading, handleStepFrame, mistakesAnalysis]);
+
   const handleSelectChapter = (
     step: number,
     frameNum: number,
@@ -769,6 +858,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
       handleJumpToFrame(frameNum, timeS);
     }
   };
+  handleSelectChapterRef.current = handleSelectChapter;
 
   const handleReSliceAroundCurrent = () => {
     if (!activeJob) return;
@@ -1022,14 +1112,24 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
             />
 
             <div className="space-y-1.5">
-              <label className="flex items-center space-x-2 text-[11px] text-[#525252] cursor-pointer">
+              <label
+                className={`flex items-center space-x-2 text-[11px] ${
+                  yoloEnabled ? 'text-[#525252] cursor-pointer' : 'text-[#8C857A] cursor-not-allowed'
+                }`}
+                title={
+                  yoloEnabled
+                    ? undefined
+                    : 'YOLOv8 disabled on low-RAM cloud host — using fast chromatic tracker'
+                }
+              >
                 <input
                   type="checkbox"
-                  checked={useYolo}
+                  checked={yoloEnabled ? useYolo : false}
+                  disabled={!yoloEnabled}
                   onChange={(e) => setUseYolo(e.target.checked)}
-                  className="rounded border-[#E5E0D8] accent-[#F28C28]"
+                  className="rounded border-[#E5E0D8] accent-[#F28C28] disabled:opacity-50"
                 />
-                <span>Use YOLOv8 detector</span>
+                <span>Use YOLOv8 detector{!yoloEnabled ? ' (cloud chromatic mode)' : ''}</span>
               </label>
               {useYolo && (
                 <div className="space-y-1">
@@ -1179,14 +1279,42 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                           <Play className="w-3 h-3 text-[#F28C28]" />
                           <span>Load</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteJob(job.job_id)}
-                          className="p-1.5 rounded-lg bg-white hover:bg-red-50 border border-[#E5E0D8] hover:border-red-200 text-[#525252] hover:text-red-600 transition"
-                          title="Delete clip"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {pendingDeleteJobId === job.job_id ? (
+                          <div
+                            className="inline-flex items-center gap-1"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPendingDeleteJobId(null);
+                                handleDeleteJob(job.job_id);
+                              }}
+                              className="px-2 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold transition"
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteJobId(null)}
+                              className="px-1.5 py-1 rounded-lg bg-white border border-[#E5E0D8] text-[10px] font-bold text-[#525252] hover:text-[#171717] transition"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPendingDeleteJobId(job.job_id);
+                            }}
+                            className="p-1.5 rounded-lg bg-white hover:bg-red-50 border border-[#E5E0D8] hover:border-red-200 text-[#525252] hover:text-red-600 transition"
+                            title="Delete clip"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -2014,6 +2142,47 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                         })}
                       </svg>
                     )}
+                  </div>
+
+                  {/* Analyst Playback Speed & Frame Step Controls */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 px-0.5">
+                    <div className="inline-flex items-center gap-1 bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-0.5">
+                      {([0.25, 0.5, 1] as const).map((rate) => (
+                        <button
+                          key={rate}
+                          type="button"
+                          onClick={() => handleChangePlaybackRate(rate)}
+                          className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold transition ${
+                            playbackRate === rate
+                              ? 'bg-[#171717] text-[#F5F0E6]'
+                              : 'text-[#525252] hover:text-[#171717]'
+                          }`}
+                        >
+                          {rate}x
+                        </button>
+                      ))}
+                    </div>
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleStepFrame(-1)}
+                        className="px-2 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#FEF3E8] border border-[#E5E0D8] text-[10px] font-mono font-bold text-[#171717] transition"
+                        title="Step back 1 frame (ArrowLeft)"
+                      >
+                        -1f
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleStepFrame(1)}
+                        className="px-2 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#FEF3E8] border border-[#E5E0D8] text-[10px] font-mono font-bold text-[#171717] transition"
+                        title="Step forward 1 frame (ArrowRight)"
+                      >
+                        +1f
+                      </button>
+                      <span className="hidden sm:inline text-[9px] text-[#8C857A] ml-1">
+                        Space • ←/→ • 1–4
+                      </span>
+                    </div>
                   </div>
 
                   {/* Interactive Mistake Pin Bar (Key Moments Strip) directly below video */}

@@ -51,6 +51,7 @@ export const CrossGoalAnalytics: React.FC<CrossGoalAnalyticsProps> = ({
   const [syncing, setSyncing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [csvFeedback, setCsvFeedback] = useState<string | null>(null);
   const [validationOpen, setValidationOpen] = useState<boolean>(false);
   const [validationReport, setValidationReport] = useState<XgModelValidationReport | null>(null);
   const [validationLoading, setValidationLoading] = useState<boolean>(false);
@@ -94,7 +95,7 @@ export const CrossGoalAnalytics: React.FC<CrossGoalAnalyticsProps> = ({
     setSyncMessage(null);
     try {
       const res = await syncCrossGoalClips();
-      setSyncMessage(`Synced ${res.synced_count} goal sequence${res.synced_count === 1 ? '' : 's'} into SQLite store.`);
+      setSyncMessage(`Synced ${res.synced_count} clip${res.synced_count === 1 ? '' : 's'}`);
       await loadSummary();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sync failed.');
@@ -184,10 +185,14 @@ export const CrossGoalAnalytics: React.FC<CrossGoalAnalyticsProps> = ({
           <a
             href={getCrossGoalCsvExportUrl(sourceFilter, teamFilter)}
             download="tacticalghost_goal_mistakes.csv"
+            onClick={() => {
+              setCsvFeedback('CSV Downloaded');
+              window.setTimeout(() => setCsvFeedback(null), 3000);
+            }}
             className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-[#F28C28] hover:bg-[#E07B18] text-white text-xs font-bold shadow-sm transition"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
+            <span>{csvFeedback || 'Export CSV'}</span>
           </a>
         </div>
       </div>
