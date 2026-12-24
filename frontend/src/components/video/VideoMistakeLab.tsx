@@ -44,6 +44,7 @@ import { GoalMistakesPanel, formatMatchTime } from '../modules/GoalMistakesPanel
 
 interface VideoMistakeLabProps {
   onOpenInMatchIntelligence: (sequenceId: string) => void;
+  onAnalyticsMutated?: () => void;
 }
 
 const PROCESSING_STATUSES: VideoUploadStatus[] = [
@@ -156,6 +157,7 @@ function findNearestFrameIndex(frames: TrackingFrame[], timeS: number): number {
 
 export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
   onOpenInMatchIntelligence,
+  onAnalyticsMutated,
 }) => {
   // Saved jobs state
   const [jobs, setJobs] = useState<VideoUploadJob[]>([]);
@@ -334,6 +336,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
         setJobs((prev) => prev.map((j) => (j.job_id === fresh.job_id ? fresh : j)));
         if (fresh.status === 'ready' && (!expectedRunId || fresh.analysis_run_id === expectedRunId)) {
           setForceConfigView(false);
+          onAnalyticsMutated?.();
         }
       } catch (err) {
         console.error('Polling video job error:', err);
@@ -446,6 +449,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
       const demoJob = await loadDemoClip();
       setJobs((prev) => [demoJob, ...prev.filter((j) => j.job_id !== demoJob.job_id)]);
       selectJob(demoJob, false);
+      onAnalyticsMutated?.();
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : 'Failed to load built-in demo clip.');
     } finally {
@@ -458,6 +462,7 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
     try {
       await deleteVideoJob(jobId);
       setJobs((prev) => prev.filter((j) => j.job_id !== jobId));
+      onAnalyticsMutated?.();
       if (activeJob?.job_id === jobId) {
         setActiveJob(null);
         setTrackingFrames([]);
@@ -1797,6 +1802,15 @@ export const VideoMistakeLab: React.FC<VideoMistakeLabProps> = ({
                     {activeJob.calibration.is_fallback ? 'Auto trapezoid calibration' : `Custom Homography (RMSE ${activeJob.calibration.reprojection_error_m ?? '—'}m)`}
                   </span>
                 )}
+                {mistakesAnalysis?.player_role_labels &&
+                  Object.keys(mistakesAnalysis.player_role_labels).length > 0 && (
+                    <span
+                      className="px-2.5 py-1 rounded-full bg-white border border-[#E5E0D8] text-[#525252] font-sans font-medium"
+                      title="Spatial roles are inferred from each player's median position inside the analyzed clip window, not official team sheets."
+                    >
+                      Roles inferred from clip positioning
+                    </span>
+                  )}
               </div>
 
               {activeJob.tracking_quality?.calibration_warning && (

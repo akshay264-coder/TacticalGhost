@@ -57,6 +57,8 @@ vi.mock('../../../services/crossGoalApi', () => ({
     calibration_method: 'sigmoid_cv3',
     training_source: 'metrica_shots_plus_geometry_priors',
     metrica_shots_included: 48,
+    real_shot_count: 48,
+    prior_sample_count: 1400,
     geometry_priors_count: 1400,
     sample_count: 1448,
     train_count: 1158,
@@ -65,6 +67,14 @@ vi.mock('../../../services/crossGoalApi', () => ({
     roc_auc: 0.812,
     brier_score: 0.109,
     log_loss: 0.365,
+    real_shots_validation: {
+      sample_count: 48,
+      goal_count: 6,
+      brier_score: 0.118,
+      log_loss: 0.382,
+      accuracy: 0.875,
+      roc_auc: 0.742,
+    },
     calibration_bins: [
       { bin_label: '0–20%', mean_predicted_prob: 0.08, observed_goal_rate: 0.07, count: 180 },
     ],
@@ -97,6 +107,8 @@ describe('CrossGoalAnalytics', () => {
     await waitFor(() => {
       expect(screen.getByText('0.812')).toBeInTheDocument();
       expect(screen.getByText('0.109')).toBeInTheDocument();
+      expect(screen.getByText('0.118')).toBeInTheDocument();
+      expect(screen.getByText(/48 real Metrica shots \+ 1400 geometric priors/i)).toBeInTheDocument();
     });
   });
 });

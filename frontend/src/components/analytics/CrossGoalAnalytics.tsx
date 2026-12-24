@@ -28,6 +28,7 @@ import {
 
 interface CrossGoalAnalyticsProps {
   onOpenSequence: (sequenceId: string, sourceType: 'metrica' | 'video') => void;
+  analyticsVersion?: number;
 }
 
 const formatLabel = (raw: string | null | undefined): string => {
@@ -41,6 +42,7 @@ const formatLabel = (raw: string | null | undefined): string => {
 
 export const CrossGoalAnalytics: React.FC<CrossGoalAnalyticsProps> = ({
   onOpenSequence,
+  analyticsVersion = 0,
 }) => {
   const [sourceFilter, setSourceFilter] = useState<CrossGoalSourceFilter>('all');
   const [teamFilter, setTeamFilter] = useState<CrossGoalTeamFilter>('all');
@@ -84,7 +86,7 @@ export const CrossGoalAnalytics: React.FC<CrossGoalAnalyticsProps> = ({
 
   useEffect(() => {
     loadSummary();
-  }, [loadSummary]);
+  }, [loadSummary, analyticsVersion]);
 
   const handleSyncAll = async () => {
     setSyncing(true);
@@ -486,7 +488,7 @@ export const CrossGoalAnalytics: React.FC<CrossGoalAnalyticsProps> = ({
                   return (
                     <div className="space-y-4">
                       {/* Metric pills */}
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                         <div className="bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-3">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-[#525252] block">ROC-AUC</span>
                           <span className="text-xl font-extrabold font-mono text-[#171717]">{validationReport.roc_auc.toFixed(3)}</span>
@@ -494,15 +496,32 @@ export const CrossGoalAnalytics: React.FC<CrossGoalAnalyticsProps> = ({
                         <div className="bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-3">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-[#525252] block">Brier Score</span>
                           <span className="text-xl font-extrabold font-mono text-[#171717]">{validationReport.brier_score.toFixed(3)}</span>
+                          <span className="text-[9px] text-[#525252] block">Combined test split</span>
+                        </div>
+                        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">
+                            Real-Shots-Only Brier
+                          </span>
+                          <span className="text-xl font-extrabold font-mono text-emerald-800">
+                            {validationReport.real_shots_validation?.brier_score !== null &&
+                            validationReport.real_shots_validation?.brier_score !== undefined
+                              ? validationReport.real_shots_validation.brier_score.toFixed(3)
+                              : 'N/A'}
+                          </span>
+                          <span className="text-[9px] text-emerald-700 block">
+                            n={validationReport.real_shots_validation?.sample_count ?? validationReport.real_shot_count ?? validationReport.metrica_shots_included} out-of-fold Metrica shots
+                          </span>
                         </div>
                         <div className="bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-3">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-[#525252] block">Log Loss</span>
                           <span className="text-xl font-extrabold font-mono text-[#171717]">{validationReport.log_loss.toFixed(3)}</span>
                         </div>
                         <div className="bg-[#FEF3E8] border border-[#FCD8B3] rounded-xl p-3">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#C8640C] block">Sample Size</span>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#C8640C] block">Training Split</span>
                           <span className="text-xl font-extrabold font-mono text-[#F28C28]">{validationReport.sample_count}</span>
-                          <span className="text-[9px] text-[#7A4312] block">{validationReport.metrica_shots_included} Metrica shots</span>
+                          <span className="text-[9px] text-[#7A4312] block">
+                            {validationReport.real_shot_count ?? validationReport.metrica_shots_included} real Metrica shots + {validationReport.prior_sample_count ?? validationReport.geometry_priors_count} geometric priors
+                          </span>
                         </div>
                       </div>
 

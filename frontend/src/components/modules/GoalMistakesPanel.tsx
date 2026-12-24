@@ -198,14 +198,27 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
             </button>
           )}
           {lockDefendingTeam ? (
-            <div className="inline-flex items-center space-x-2 bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl px-2.5 py-1.5">
-              <span
-                className="w-3 h-3 rounded-full border border-black/20 shrink-0"
-                style={{ backgroundColor: homeJerseyHex || '#3b82f6' }}
-              />
-              <span className="text-[11px] font-bold text-[#171717] whitespace-nowrap">
-                Defending: Home Team
-              </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="inline-flex items-center space-x-2 bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl px-2.5 py-1.5">
+                <span
+                  className="w-3 h-3 rounded-full border border-black/20 shrink-0"
+                  style={{ backgroundColor: homeJerseyHex || '#3b82f6' }}
+                />
+                <span className="text-[11px] font-bold text-[#171717] whitespace-nowrap">
+                  Defending: Home Team
+                </span>
+              </div>
+              {sequenceId?.startsWith('vid_') &&
+                analysis?.player_role_labels &&
+                Object.keys(analysis.player_role_labels).length > 0 && (
+                  <span
+                    className="inline-flex items-center space-x-1 text-[10px] font-medium text-[#525252] bg-white border border-[#E5E0D8] rounded-full px-2 py-0.5"
+                    title="Spatial roles are inferred from each player's median position inside the analyzed clip window, not official team sheets."
+                  >
+                    <Info className="w-3 h-3 text-[#F28C28]" />
+                    <span>Roles inferred from clip positioning</span>
+                  </span>
+                )}
             </div>
           ) : (
             <div className="inline-flex items-center space-x-1.5 bg-[#FAF7F2] border border-[#E5E0D8] rounded-xl p-1">
@@ -344,6 +357,19 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
                 </p>
               </div>
             </div>
+
+            {/* Clean Zero-Mistake Card inside Simple Breakdown */}
+            {analysis.mistakes.length === 0 && (
+              <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex items-start space-x-2.5">
+                <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                <div>
+                  <p className="font-extrabold">Disciplined Defending — No Critical Error Detected</p>
+                  <p className="text-[11px] text-emerald-800 mt-0.5">
+                    Defensive structure, marking, and pressing stayed within alert thresholds throughout this sequence.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Clean 2x2 Grid of Numbered Story Chapter Cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -754,11 +780,11 @@ export const GoalMistakesPanel: React.FC<GoalMistakesPanelProps> = ({
 
           {/* Mistakes List */}
           {analysis.mistakes.length === 0 ? (
-            <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-start space-x-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+            <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex items-start space-x-2.5">
+              <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
               <div>
-                <p className="font-bold">No Defensive Threshold Violations</p>
-                <p className="text-[11px] text-emerald-700 mt-0.5">
+                <p className="font-extrabold">Disciplined Defending — No Critical Error Detected</p>
+                <p className="text-[11px] text-emerald-800 mt-0.5">
                   No major structural, marking, or pressing errors crossed alert thresholds for {defendingTeam}.
                 </p>
               </div>

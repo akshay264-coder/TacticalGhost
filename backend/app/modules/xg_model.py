@@ -23,8 +23,8 @@ import numpy as np
 import pandas as pd
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
-from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score, brier_score_loss, log_loss, roc_auc_score
+from sklearn.model_selection import KFold, StratifiedKFold, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -160,17 +160,25 @@ class CalibratedShotThreatModel:
         self._base_pipe: Optional[Pipeline] = None
         self.validation_metrics: Dict[str, Any] = {}
         self.metrica_shot_count: int = 0
+        self.real_shot_count: int = 0
+        self.prior_sample_count: int = 0
         self._fit()
 
     def _fit(self) -> None:
         m_X, m_y = _load_metrica_event_shots()
         self.metrica_shot_count = len(m_y)
+        self.real_shot_count = len(m_y)
         p_X, p_y = _generate_geometry_priors(n_samples=1400, random_state=self.random_state)
+        self.prior_sample_count = int(len(p_y))
 
         if m_X:
-            X = np.vstack([p_X, np.asarray(m_X, dtype=float)])
-            y = np.concatenate([p_y, np.asarray(m_y, dtype=int)])
+            m_X_arr = np.asarray(m_X, dtype=float)
+            m_y_arr = np.asarray(m_y, dtype=int)
+            X = np.vstack([p_X, m_X_arr])
+            y = np.concatenate([p_y, m_y_arr])
         else:
+            m_X_arr = np.empty((0, len(FEATURE_NAMES)), dtype=float)
+            m_y_arr = np.empty((0,), dtype=int)
             X, y = p_X, p_y
 
         X_train, X_test, y_train, y_test = train_test_split(
@@ -236,13 +244,59 @@ class CalibratedShotThreatModel:
         ]
         feature_weights.sort(key=lambda item: abs(item["weight"]), reverse=True)
 
+        # Out-of-fold real-shots-only evaluation (priors always in train, each real fold held out)
+        real_shots_validation: Dict[str, Any] = {
+            "sample_count": int(len(m_y_arr)),
+            "goal_count": int(np.sum(m_y_arr)) if len(m_y_arr) else 0,
+            "brier_score": None,
+            "log_loss": None,
+            "accuracy": None,
+            "roc_auc": None,
+        }
+        if len(m_y_arr) >= 2:
+            n_real = len(m_y_arr)
+            oof_probs = np.zeros(n_real, dtype=float)
+            unique_vals, counts = np.unique(m_y_arr, return_counts=True)
+            min_class_cnt = int(np.min(counts)) if len(unique_vals) > 1 else 0
+            if len(unique_vals) > 1 and min_class_cnt >= 2:
+                n_splits = min(5, min_class_cnt)
+                splitter = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=self.random_state)
+                splits = splitter.split(m_X_arr, m_y_arr)
+            else:
+                n_splits = min(5, n_real)
+                splitter = KFold(n_splits=n_splits, shuffle=True, random_state=self.random_state)
+                splits = splitter.split(m_X_arr)
+
+            for tr_idx, va_idx in splits:
+                fold_X_tr = np.vstack([p_X, m_X_arr[tr_idx]])
+                fold_y_tr = np.concatenate([p_y, m_y_arr[tr_idx]])
+                fold_clf = CalibratedClassifierCV(
+                    estimator=Pipeline([
+                        ("scaler", StandardScaler()),
+                        ("clf", LogisticRegression(C=1.5, max_iter=500, random_state=self.random_state)),
+                    ]),
+                    method="sigmoid",
+                    cv=3,
+                )
+                fold_clf.fit(fold_X_tr, fold_y_tr)
+                oof_probs[va_idx] = fold_clf.predict_proba(m_X_arr[va_idx])[:, 1]
+
+            clipped_oof = np.clip(oof_probs, 1e-6, 1.0 - 1e-6)
+            real_shots_validation["brier_score"] = round(float(brier_score_loss(m_y_arr, oof_probs)), 4)
+            real_shots_validation["log_loss"] = round(float(log_loss(m_y_arr, clipped_oof, labels=[0, 1])), 4)
+            real_shots_validation["accuracy"] = round(float(accuracy_score(m_y_arr, (oof_probs >= 0.5).astype(int))), 4)
+            if len(unique_vals) > 1:
+                real_shots_validation["roc_auc"] = round(float(roc_auc_score(m_y_arr, oof_probs)), 4)
+
         self.validation_metrics = {
             "model_type": self.MODEL_TYPE,
             "is_calibrated_probability": True,
             "calibration_method": "sigmoid_cv3",
             "training_source": self.TRAINING_SOURCE,
             "metrica_shots_included": self.metrica_shot_count,
-            "geometry_priors_count": int(len(p_y)),
+            "real_shot_count": self.real_shot_count,
+            "prior_sample_count": self.prior_sample_count,
+            "geometry_priors_count": self.prior_sample_count,
             "sample_count": int(len(y)),
             "train_count": int(len(y_train)),
             "test_count": int(len(y_test)),
@@ -250,6 +304,7 @@ class CalibratedShotThreatModel:
             "roc_auc": round(roc_auc, 4),
             "brier_score": round(brier, 4),
             "log_loss": round(ll, 4),
+            "real_shots_validation": real_shots_validation,
             "calibration_bins": cal_bins,
             "feature_weights": feature_weights,
             "provenance_note": (

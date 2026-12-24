@@ -18,7 +18,7 @@ export async function fetchCrossGoalSummary(
     source_type: sourceType,
     defending_team: defendingTeam,
   });
-  const res = await fetch(`${BASE_URL}/summary?${params.toString()}`);
+  const res = await fetch(`${BASE_URL}/summary?${params.toString()}`, { cache: 'no-store' });
   if (!res.ok) throw new Error('Failed to load cross-goal analytics summary');
   return res.json();
 }
@@ -41,7 +41,7 @@ export function getCrossGoalCsvExportUrl(
 }
 
 export async function fetchXgModelValidation(): Promise<XgModelValidationReport> {
-  const res = await fetch(`${BASE_URL}/model-validation`);
+  const res = await fetch(`${BASE_URL}/model-validation`, { cache: 'no-store' });
   if (!res.ok) throw new Error('Failed to load xG model validation report');
   return res.json();
 }

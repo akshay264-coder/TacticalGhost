@@ -2395,7 +2395,9 @@ class GoalConcededMistakeAnalyzer:
         )
 
         # Punchy 1-sentence headline answering "Why did the goal happen?"
-        if mechs and mechs[0]["mechanism_type"] == "BALL_MAGNET_DOUBLE_COMMIT":
+        if not mistakes:
+            headline = "Well-defended move — beaten by a high-quality finish"
+        elif mechs and mechs[0]["mechanism_type"] == "BALL_MAGNET_DOUBLE_COMMIT":
             headline = f"Two {defending_team} defenders chased the ball, leaving the scorer open to shoot."
         elif top_mistake and top_mistake["mistake_type"] == "LOST_MARKING_ASSIGNMENT":
             headline = f"{culprit_name} lost track of {scorer_name}, giving them space to score."
@@ -2438,7 +2440,12 @@ class GoalConcededMistakeAnalyzer:
         )
 
         # Chapter 2: The Key Mistake
-        if mechs and mechs[0]["mechanism_type"] == "BALL_MAGNET_DOUBLE_COMMIT":
+        if not mistakes:
+            ch2_body = (
+                f"{defending_team} maintained disciplined spacing and marking throughout the build-up. "
+                f"No individual defender crossed the structural, marking, or pressing error threshold."
+            )
+        elif mechs and mechs[0]["mechanism_type"] == "BALL_MAGNET_DOUBLE_COMMIT":
             ch2_body = (
                 f"Too many {defending_team} players got drawn toward the ball at the same time. "
                 f"That left space wide open away from the ball for {scorer_name} to exploit."
@@ -2497,6 +2504,11 @@ class GoalConcededMistakeAnalyzer:
                 f"If {culprit_name} had started about {max(1.0, shift_dist):.0f} metres closer to the danger spot "
                 f"instead of reacting late, the shooting lane would have closed and cut the danger by "
                 f"{ghost_fix['danger_reduction_pct']:.0f}%."
+            )
+        elif not mistakes:
+            ch4_body = (
+                f"Because {defending_team}'s shape stayed compact, limiting shots like this relies on "
+                f"continuing to step out early on long-range efforts and contesting the strike line."
             )
         else:
             ch4_body = (
@@ -2562,11 +2574,11 @@ class GoalConcededMistakeAnalyzer:
 
         key_takeaways = [
             {
-                "label": "Biggest Error",
+                "label": "Defensive Assessment" if not mistakes else "Biggest Error",
                 "text": (
                     f"{culprit_name} — {top_mistake['title'].split('(')[0].strip().lower()}."
                     if top_mistake
-                    else f"{defending_team} left open room near the box."
+                    else f"No major defensive error crossed the alert threshold for {defending_team}."
                 ),
             },
             {
@@ -2574,11 +2586,15 @@ class GoalConcededMistakeAnalyzer:
                 "text": f"Danger rose from {_chance_label(start_pct).lower()} ({start_pct:.0f}%) to {_chance_label(end_pct).lower()} ({end_pct:.0f}%) at {format_mm_ss(goal_time_s)}.",
             },
             {
-                "label": "Simple Fix",
+                "label": "Next Step" if not mistakes else "Simple Fix",
                 "text": (
                     f"Keep {culprit_name} closer to the middle earlier to cut danger by {ghost_fix['danger_reduction_pct']:.0f}%."
                     if (ghost_fix and ghost_fix.get("danger_reduction_pct", 0.0) > 0)
-                    else f"Keep defenders closer together and stay goal-side of {scorer_name}."
+                    else (
+                        f"Maintain compact discipline and step out early to block low-xG efforts."
+                        if not mistakes
+                        else f"Keep defenders closer together and stay goal-side of {scorer_name}."
+                    )
                 ),
             },
         ]

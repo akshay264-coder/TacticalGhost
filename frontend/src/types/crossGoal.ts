@@ -80,12 +80,23 @@ export interface FeatureWeightItem {
   direction: 'increases_xg' | 'decreases_xg' | string;
 }
 
+export interface RealShotsValidation {
+  sample_count: number;
+  goal_count: number;
+  brier_score: number | null;
+  log_loss: number | null;
+  accuracy: number | null;
+  roc_auc: number | null;
+}
+
 export interface XgModelValidationReport {
   model_type: string;
   is_calibrated_probability: boolean;
   calibration_method: string;
   training_source: string;
   metrica_shots_included: number;
+  real_shot_count?: number;
+  prior_sample_count?: number;
   geometry_priors_count: number;
   sample_count: number;
   train_count: number;
@@ -94,6 +105,7 @@ export interface XgModelValidationReport {
   roc_auc: number;
   brier_score: number;
   log_loss: number;
+  real_shots_validation?: RealShotsValidation;
   calibration_bins: CalibrationBin[];
   feature_weights: FeatureWeightItem[];
   provenance_note: string;

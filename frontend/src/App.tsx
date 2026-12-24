@@ -167,6 +167,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [backendOffline, setBackendOffline] = useState<boolean>(false);
   const [offlineDismissed, setOfflineDismissed] = useState<boolean>(false);
+  const [analyticsVersion, setAnalyticsVersion] = useState<number>(0);
 
   const checkBackendHealth = useCallback(async () => {
     try {
@@ -703,6 +704,7 @@ export default function App() {
           />
         ) : appMode === 'cross-goal' ? (
           <CrossGoalAnalytics
+            analyticsVersion={analyticsVersion}
             onOpenSequence={async (sequenceId, sourceType) => {
               if (sourceType === 'video') {
                 setAppMode('video-lab');
@@ -724,6 +726,7 @@ export default function App() {
           />
         ) : appMode === 'video-lab' ? (
           <VideoMistakeLab
+            onAnalyticsMutated={() => setAnalyticsVersion((v) => v + 1)}
             onOpenInMatchIntelligence={async (sequenceId) => {
               try {
                 const updatedSeqs = await fetchSequences();

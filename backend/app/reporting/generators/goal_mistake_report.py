@@ -339,16 +339,26 @@ class GoalMistakeReportGenerator:
         else:
             table_lines.append("| No threshold violations | --:--.- | None | LOW (0.00) | 0.0% | N/A | No defensive alert triggered for this sequence. |")
 
+        if mistakes:
+            sec3_body = (
+                "The table below summarizes each detected defensive error alongside its spatial threat delta "
+                "and counterfactual Ghost Fix (when computed for high-priority mistakes).\n\n"
+                + "\n".join(table_lines)
+            )
+        else:
+            sec3_body = (
+                "> **No Critical Defensive Error Detected**\n>\n"
+                "> Defensive structure, marking, and pressing stayed within acceptable thresholds throughout "
+                "this sequence; the goal was not attributed to a single threshold-breaking defensive error.\n\n"
+                + "\n".join(table_lines)
+            )
+
         sec3 = ReportSection(
             section_id="sec_gm_mistakes",
             section_number=3,
             title="Detected Defensive Mistakes & Counterfactual Ghost Fixes",
             subtitle="Spearman TTI pitch control evaluation holding all other players constant",
-            content_markdown=(
-                "The table below summarizes each detected defensive error alongside its spatial threat delta "
-                "and counterfactual Ghost Fix (when computed for high-priority mistakes).\n\n"
-                + "\n".join(table_lines)
-            ),
+            content_markdown=sec3_body,
             visualizations=[viz_pitch],
             claims=[
                 ReportClaim(
